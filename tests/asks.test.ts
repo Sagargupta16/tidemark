@@ -1,0 +1,620 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import {
+  agentStarted,
+  completed,
+  delivered,
+  EMPTY,
+  inLine,
+  inView,
+  isAsk,
+  planned,
+  refused,
+  sampleOf,
+  sessionIs,
+  started,
+  submitted,
+  ticked,
+  titleOf,
+  withAgents,
+} from '../hooks/asks'
+import type { Agent } from '../hooks/asks'
+import { resultText } from '../hooks/text'
+import type { Ask, Board } from '../types'
+
+const SEC = 1000
+const MIN = 60 * SEC
+const T0 = 1_000_000 * SEC
+
+const sent = (text: string, more: object = {}) =>
+  isAsk({
+    text,
+    origin: 'composer',
+    isMeta: false,
+    hasAttachment: false,
+    command: null,
+    ...more,
+  })
+
+/** The board after an ask was typed into an idle session and its turn began. */
+const working = (text = 'fix the bug', board: Board = EMPTY, now = T0) =>
+  started(
+    submitted(board, text, false, now, []),
+    text,
+    `turn-${board.nextNumber}`,
+    true,
+    now,
+    [],
+  )
+
+/** Time as the bar's own timer counts it: every 5 seconds. */
+const after = (board: Board, ms: number) => {
+  let next = board
+
+  for (let done = 0; done < ms; done += 5 * SEC) {
+    next = ticked(next, next.countedAt + 5 * SEC, [])
+  }
+
+  return next
+}
+
+const ask = (board: Board, number = 1): Ask => {
+  const found = board.asks.find(one => one.number === number)
+
+  if (found === undefined) {
+    throw new Error(`no ask ${number}`)
+  }
+
+  return found
+}
+
+const agent = (id: string, startTime: number): Agent => ({
+  id,
+  startTime,
+  isRunning: true,
+})
+
+/** How a turn begins that a command started, as a live session showed it. */
+const echo = (name: string, args = '') =>
+  `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`
+
+const states = (board: Board) =>
+  board.asks.map(({ number, state }) => `${number} ${state}`)
+
+describe('what counts as an ask', () => {
+  test('a typed prompt does, on every way a person can send one', () => {
+    for (const origin of ['composer', 'bridge', 'sdk', 'channel']) {
+      expect(sent('do it!', { origin })).toBe(true)
+    }
+  })
+
+  test('a message no person sent does not', () => {
+    expect(sent('build is red', { origin: 'peer' })).toBe(false)
+    expect(sent('build is red', { origin: 'task-notification' })).toBe(false)
+    expect(sent('build is red', { isMeta: true })).toBe(false)
+    expect(sent('<task-notification>x</task-notification>')).toBe(false)
+    expect(sent('  <scheduled-task name="a">x</scheduled-task>')).toBe(false)
+  })
+
+  test('a skill does, a housekeeping command does not', () => {
+    expect(sent('/verify', { command: 'verify' })).toBe(true)
+    expect(sent('/compact', { command: 'compact' })).toBe(false)
+  })
+
+  test('a paste and a picture alone do', () => {
+    expect(sent('<pasted_content id="1">log</pasted_content>')).toBe(true)
+    expect(sent('', { hasAttachment: true })).toBe(true)
+    expect(sent('')).toBe(false)
+  })
+})
+
+describe('the title', () => {
+  test('is the words of the person without the paste', () => {
+    const text = 'why this?\n<pasted_content id="7">a log</pasted_content id="7">'
+
+    expect(titleOf(text)).toBe('why this?')
+  })
+
+  test('is the pasted text when there is nothing else', () => {
+    expect(titleOf('<pasted_content id="7">a  log</pasted_content>')).toBe(
+      'a log',
+    )
+  })
+})
+
+test('a title and a step hold no control characters: the engine draws none', () => {
+  const raw = 'fix \u0007this \u001b[31mred\u001b[0m\u0085 line'
+  const board = planned(working(raw), { steps: ['read\u0000it', 'b'] }, T0, [])
+
+  expect(ask(board).title).toBe('fix this [31mred [0m line')
+  expect(ask(board).steps).toEqual(['read it', 'b'])
+})
+
+describe('one ask', () => {
+  test('counts only the time it is worked on', () => {
+    const board = after(working(), 30 * SEC)
+
+    expect(ask(board).spentMs).toBe(30 * SEC)
+  })
+
+  test('stops its clock while it waits for the person', () => {
+    const asked = sessionIs(after(working(), 30 * SEC), 'waiting', T0 + 30 * SEC)
+    const answered = sessionIs(after(asked, 5 * MIN), 'busy', T0 + 330 * SEC)
+
+    expect(ask(after(answered, 10 * SEC)).spentMs).toBe(40 * SEC)
+  })
+
+  test('leaves out the time the PC slept', () => {
+    const board = after(working(), 30 * SEC)
+    const awake = ticked(board, board.countedAt + 8 * 60 * MIN, [])
+
+    expect(ask(awake).spentMs).toBe(30 * SEC)
+  })
+
+  test('is done with the answer, stopped by Esc, failed by an error', () => {
+    const end = (reason: string) =>
+      states(completed(working(), 'turn-1', reason, T0 + SEC))
+
+    expect(end('answer')).toEqual(['1 done'])
+    expect(end('aborted')).toEqual(['1 stopped'])
+    expect(end('error')).toEqual(['1 failed'])
+    expect(end('refusal')).toEqual(['1 failed'])
+  })
+
+  test('is not ended by the end of another turn', () => {
+    expect(states(completed(working(), 'other', 'answer', T0))).toEqual([
+      '1 working',
+    ])
+  })
+
+  test('is taken out when the prompt was refused', () => {
+    expect(refused(working(), 1).asks).toEqual([])
+  })
+
+  test('still gets a row when its prompt event was missed', () => {
+    expect(states(started(EMPTY, 'fix it', 't', true, T0, []))).toEqual([
+      '1 working',
+    ])
+  })
+
+  test('gets no row for a message no person sent', () => {
+    expect(started(EMPTY, 'fix it', 't', false, T0, []).asks).toEqual([])
+    expect(
+      started(EMPTY, '<cross-session-message>x', 't', true, T0, []).asks,
+    ).toEqual([])
+  })
+
+  test('keeps its row when its turn starts with other words', () => {
+    const typed = submitted(EMPTY, '/verify all', false, T0, [])
+
+    for (const words of ['Run the checks.', echo('verify', 'all')]) {
+      const board = started(typed, words, 't', true, T0, [])
+
+      expect(states(board)).toEqual(['1 working'])
+      expect(ask(board).title).toBe('/verify all')
+      expect(ask(board).turnId).toBe('t')
+    }
+  })
+})
+
+describe('steps', () => {
+  const plan = { steps: ['read', 'write', 'test', 'report'], minutes: 8 }
+  const withPlan = planned(working(), plan, T0, [])
+
+  test('a list and a guess give a range before any step is finished', () => {
+    expect(ask(withPlan).steps.length).toBe(4)
+    expect(ask(withPlan).finished).toBe(0)
+    expect(Math.round((ask(withPlan).expected?.high ?? 0) / MIN)).toBe(16)
+  })
+
+  test('the step that begins finishes the ones before it', () => {
+    const board = planned(after(withPlan, MIN), { at: 3 }, T0 + MIN, [])
+
+    expect(ask(board).finished).toBe(2)
+    expect(ask(board).ticks).toEqual([MIN, MIN])
+  })
+
+  test('a step number past the list finishes all and no more', () => {
+    expect(ask(planned(withPlan, { at: 99 }, T0, [])).finished).toBe(4)
+  })
+
+  test('a new list replaces the old one and keeps what is finished', () => {
+    const moved = planned(withPlan, { at: 2 }, T0, [])
+    const board = planned(moved, { steps: ['a', 'b', 'c', 'd', 'e'] }, T0, [])
+
+    expect(ask(board).steps.length).toBe(5)
+    expect(ask(board).finished).toBe(1)
+  })
+
+  test('bad input changes nothing', () => {
+    const board = planned(
+      withPlan,
+      { ask: 'x', steps: 'no', at: 'two', minutes: -4 },
+      T0,
+      [],
+    )
+
+    expect(ask(board).steps).toEqual(ask(withPlan).steps)
+    expect(ask(board).finished).toBe(0)
+    expect(ask(board).guessMs).toBe(8 * MIN)
+  })
+
+  test('the first guess is the one it is judged by', () => {
+    const board = planned(withPlan, { minutes: 30 }, T0, [])
+
+    expect(ask(board).guessMs).toBe(30 * MIN)
+    expect(sampleOf(ask(board)).guessMs).toBe(8 * MIN)
+  })
+
+  test('with no ask open they go nowhere', () => {
+    const board = completed(working(), 'turn-1', 'answer', T0)
+
+    expect(planned(board, plan, T0, [])).toEqual(board)
+  })
+})
+
+describe('asks typed while another one runs', () => {
+  /** What the engine hands to the model, as a live session showed it. */
+  const wrapped = (typed: string) =>
+    `<system-reminder>\nThe user sent a new message while you were working:\n${typed}\n\nThis is how Claude Code surfaces messages the user sends.\n</system-reminder>`
+  const two = submitted(working('first'), 'second one', true, T0 + SEC, [])
+
+  test('wait in line and spend no time', () => {
+    const board = after(two, 20 * SEC)
+
+    expect(states(board)).toEqual(['1 working', '2 queued'])
+    expect(ask(board, 2).spentMs).toBe(0)
+  })
+
+  test('are worked on once they reach the model in the same turn', () => {
+    const board = delivered(two, wrapped('second  one'), T0 + 2 * SEC)
+
+    expect(states(board)).toEqual(['1 working', '2 working'])
+    expect(states(completed(board, 'turn-1', 'answer', T0 + 3 * SEC))).toEqual([
+      '1 done',
+      '2 done',
+    ])
+  })
+
+  test('are told apart when only one of them has reached it', () => {
+    const three = submitted(two, 'third one', true, T0 + SEC, [])
+    const board = delivered(three, wrapped('third one'), T0 + 2 * SEC)
+
+    expect(states(board)).toEqual(['1 working', '2 queued', '3 working'])
+  })
+
+  test('are found with a paste in the middle, or as a picture alone', () => {
+    const paste = 'see <pasted_content id="1">a log</pasted_content id="1"> why?'
+
+    const alone = '<pasted_content id="1">a log</pasted_content id="1">'
+
+    for (const typed of [paste, alone, '']) {
+      const waiting = submitted(working(), typed, true, T0, [])
+
+      expect(states(delivered(waiting, wrapped(typed), T0))).toEqual([
+        '1 working',
+        '2 working',
+      ])
+    }
+  })
+
+  test('stay in line when something else reaches the model', () => {
+    const board = delivered(two, wrapped('Agent a1 is idle'), T0 + 2 * SEC)
+
+    expect(states(board)).toEqual(['1 working', '2 queued'])
+  })
+
+  test('start with their own turn when the first one has answered', () => {
+    const answered = completed(two, 'turn-1', 'answer', T0 + 2 * SEC)
+    const board = started(answered, 'second one', 't2', true, T0 + 3 * SEC, [])
+
+    expect(states(board)).toEqual(['1 done', '2 working'])
+  })
+
+  test('begin together when one turn holds them all', () => {
+    const three = submitted(two, 'third one', true, T0 + SEC, [])
+    const answered = completed(three, 'turn-1', 'answer', T0 + 2 * SEC)
+    const text = 'second one\nthird one'
+    const board = started(answered, text, 't2', true, T0 + 3 * SEC, [])
+
+    expect(states(board)).toEqual(['1 done', '2 working', '3 working'])
+
+    // The later one can be part of the earlier one and still be an ask.
+    const part = submitted(two, 'second', true, T0 + SEC, [])
+
+    expect(
+      states(delivered(part, wrapped('second one\nsecond'), T0 + 2 * SEC)),
+    ).toEqual(['1 working', '2 working', '3 working'])
+  })
+
+  test('are taken up by a steps call that names them', () => {
+    const board = planned(two, { ask: 2, steps: ['a', 'b'] }, T0 + 2 * SEC, [])
+
+    expect(states(board)).toEqual(['1 working', '2 working'])
+    expect(ask(board, 2).steps).toEqual(['a', 'b'])
+    expect(ask(board, 1).steps).toEqual([])
+  })
+
+  test('do not stay open for ever when nothing announced them', () => {
+    const answered = completed(two, 'turn-1', 'answer', T0 + 2 * SEC)
+    const idle = sessionIs(answered, 'idle', T0 + 2 * SEC)
+
+    expect(states(after(idle, 5 * SEC))).toEqual(['1 done', '2 queued'])
+    expect(states(after(idle, 20 * SEC))).toEqual(['1 done'])
+  })
+
+  test('are one ask when taken back, made longer and sent again', () => {
+    const longer = 'second one, on the phone too'
+    const again = submitted(two, longer, true, T0 + 2 * SEC, [])
+    const board = delivered(again, wrapped(longer), T0 + 3 * SEC)
+
+    expect(states(board)).toEqual(['1 working', '2 queued', '3 working'])
+    expect(inLine(again).map(({ number }) => number)).toEqual([3])
+    expect(inLine(board)).toEqual([])
+  })
+
+  test('are one ask when taken back and sent again as they were', () => {
+    const again = submitted(two, 'second one', true, T0 + 2 * SEC, [])
+    const board = delivered(again, wrapped('second one'), T0 + 3 * SEC)
+
+    expect(states(board)).toEqual(['1 working', '2 queued', '3 working'])
+    expect(inLine(board)).toEqual([])
+  })
+
+  test('stay in line while a command runs that was typed before them', () => {
+    const typed = submitted(working('first'), 'in blue', true, T0, [])
+    const answered = completed(typed, 'turn-1', 'answer', T0 + SEC)
+    // The engine names a command only when it is about to run.
+    const command = submitted(answered, '/say:hi all', false, T0 + SEC, [])
+    const text = echo('say:hi', 'all')
+    const board = started(command, text, 't2', true, T0 + 2 * SEC, [])
+
+    expect(states(board)).toEqual(['1 done', '2 queued', '3 working'])
+    expect(inLine(board).map(({ number }) => number)).toEqual([2])
+  })
+})
+
+describe('the asks with a row', () => {
+  const rows = (board: Board) => inView(board).map(({ number }) => number)
+  const end = (board: Board, turnId: string) =>
+    completed(board, turnId, 'answer', board.countedAt)
+
+  test('are the ones at work, else those of the last turn', () => {
+    const first = working('first')
+    const second = working('second', end(first, 'turn-1'), T0 + MIN)
+
+    expect(rows(EMPTY)).toEqual([])
+    expect(rows(submitted(EMPTY, '/odd', false, T0, []))).toEqual([])
+    expect(rows(first)).toEqual([1])
+    expect(rows(end(first, 'turn-1'))).toEqual([1])
+    expect(rows(second)).toEqual([2])
+  })
+
+  test('are the ask that came back last, not the newest one', () => {
+    const asleep = end(
+      withAgents(working('first'), [agent('a1', T0)]),
+      'turn-1',
+    )
+    const second = end(working('second', asleep, T0 + MIN), 'turn-2')
+    const report = '<task-notification>done</task-notification>'
+    const back = started(second, report, 't3', false, T0 + 2 * MIN, [])
+
+    expect(rows(second)).toEqual([1])
+    expect(rows(end(withAgents(back, []), 't3'))).toEqual([1])
+  })
+})
+
+describe('background agents', () => {
+  const a6 = agent('a6', T0 + 10 * SEC)
+  const a7 = agent('a7', T0 + 11 * SEC)
+  const over = (one: Agent): Agent => ({ ...one, isRunning: false })
+  const reportOf = (id: string) =>
+    `<agent-message from="${id}">\n[Subagent hand-back] The text below is the final report`
+  const answered = (...running: Agent[]) =>
+    completed(
+      withAgents(after(working(), 20 * SEC), running),
+      'turn-1',
+      'answer',
+      T0 + 20 * SEC,
+    )
+
+  test('keep the ask open after the answer, with its clock on', () => {
+    const board = answered(a6)
+
+    expect(states(board)).toEqual(['1 background'])
+    expect(ask(after(board, 10 * SEC)).spentMs).toBe(30 * SEC)
+  })
+
+  test('close the ask when the last one has ended', () => {
+    const board = withAgents(answered(a6), [over(a6)])
+
+    expect(states(ticked(board, T0 + 25 * SEC, []))).toEqual(['1 done'])
+  })
+
+  test('keep it open when another one has reported before them', () => {
+    const back = started(
+      withAgents(answered(a6, a7), [over(a6), a7]),
+      reportOf('a6'),
+      't2',
+      false,
+      T0 + MIN,
+      [],
+    )
+    const board = completed(
+      withAgents(back, [over(a6), a7]),
+      't2',
+      'answer',
+      T0 + 2 * MIN,
+    )
+
+    expect(states(board)).toEqual(['1 background'])
+    expect(ask(board).agents).toBe(1)
+  })
+
+  test('bring back the ask they were started for, not the newest', () => {
+    const b1 = agent('b1', T0 + MIN + SEC)
+    const both = completed(
+      withAgents(working('second', answered(a6), T0 + MIN), [a6, b1]),
+      'turn-2',
+      'answer',
+      T0 + 2 * MIN,
+    )
+    const back = (id: string) =>
+      started(both, reportOf(id), 't3', false, T0 + 3 * MIN, [])
+
+    expect(states(both)).toEqual(['1 background', '2 background'])
+    expect(states(back('a6'))).toEqual(['1 working', '2 background'])
+    expect(states(back('b1'))).toEqual(['1 background', '2 working'])
+
+    // Steps sent without a number are about the ask of the running turn.
+    const plan = planned(back('a6'), { steps: ['a', 'b'] }, T0 + 3 * MIN, [])
+
+    expect(ask(plan, 1).steps).toEqual(['a', 'b'])
+    expect(ask(plan, 2).steps).toEqual([])
+  })
+
+  test('belong to the ask that was worked on when they started', () => {
+    const second = working('second', answered(a6), T0 + MIN)
+    const board = withAgents(second, [a6])
+
+    expect(ask(board, 1).agents).toBe(1)
+    expect(ask(board, 2).agents).toBe(0)
+  })
+
+  test('bring their ask back when their report starts a turn', () => {
+    const second = completed(
+      working('second', answered(a6), T0 + MIN),
+      'turn-2',
+      'answer',
+      T0 + 2 * MIN,
+    )
+    const from = '<agent-message from="a6">\n'
+    const start = (text: string) =>
+      states(started(second, text, 't3', true, T0 + 3 * MIN, []))
+
+    // Both forms were seen in one live session.
+    for (const report of [
+      '<task-notification>\n<task-id>a6</task-id>\n</task-notification>',
+      `${from}[Subagent hand-back] The text below is the final report`,
+    ]) {
+      expect(start(report)).toEqual(['1 working', '2 done'])
+    }
+
+    expect(start(`${from}which port do you use?`)).toEqual([
+      '1 background',
+      '2 done',
+    ])
+  })
+
+  // How a run of an agent begins that was over, as live sessions showed it.
+  const message = 'The coordinator sent a message while you were working:\ngo on'
+  const news = '[SYSTEM NOTIFICATION]\n\n<task-notification>\n<task-id>b1</task-id>'
+  const ended = ticked(withAgents(answered(a6), [over(a6)]), T0 + 25 * SEC, [])
+
+  test('work for the ask that called them last', () => {
+    const second = working('second', ended, T0 + MIN)
+    const board = agentStarted(second, a6, [a6], message, T0 + MIN)
+
+    expect(states(board)).toEqual(['1 done', '2 working'])
+
+    const waits = completed(
+      withAgents(board, [a6]),
+      'turn-2',
+      'answer',
+      T0 + 2 * MIN,
+    )
+    expect(states(waits)).toEqual(['1 done', '2 background'])
+    expect(
+      states(started(waits, reportOf('a6'), 't3', false, T0 + 3 * MIN, [])),
+    ).toEqual(['1 done', '2 working'])
+  })
+
+  test('open their own ask again when their background work wakes them', () => {
+    const second = working('second', ended, T0 + MIN)
+
+    expect(states(ended)).toEqual(['1 done'])
+    expect(states(agentStarted(ended, a6, [a6], news, T0 + MIN))).toEqual([
+      '1 background',
+    ])
+    expect(states(agentStarted(second, a6, [a6], news, T0 + MIN))).toEqual([
+      '1 background',
+      '2 working',
+    ])
+  })
+
+  test('open the last ask again when they start after its answer', () => {
+    const late = agent('c1', T0 + MIN)
+
+    expect(states(agentStarted(ended, late, [late], 'go', T0 + MIN))).toEqual([
+      '1 background',
+    ])
+  })
+
+  test('that another agent started belong to the ask of that one', () => {
+    const second = working('second', answered(a6), T0 + MIN)
+    const inner = { ...agent('d1', T0 + 2 * MIN), parentId: 'a6' }
+    const board = agentStarted(second, inner, [a6, inner], 'go', T0 + 2 * MIN)
+
+    expect(ask(board, 1).agents).toBe(2)
+    expect(ask(board, 2).agents).toBe(0)
+  })
+})
+
+describe('the words of a finished ask', () => {
+  const resultAt = (at: number, reason: string) => {
+    const steps = ['Read', 'Write', 'Check', 'Answer']
+    const plan = planned(working(), { steps, minutes: 4 }, T0, [])
+    const board = planned(plan, { at }, T0, [])
+    const { word, rest } = resultText(
+      ask(completed(board, 'turn-1', reason, T0 + 40 * SEC)),
+    )
+
+    return word + rest
+  }
+
+  test('compare the time with the first guess', () => {
+    expect(resultAt(4, 'answer')).toBe('Done in 40 s, guessed 2 to 8 min')
+  })
+
+  test('do not call a plan done that was left early', () => {
+    expect(resultAt(2, 'answer')).toBe('Answered at step 2 of 4 after 40 s')
+  })
+
+  test('name the step where it ended early', () => {
+    expect(resultAt(2, 'aborted')).toBe('Stopped at step 2 of 4 after 40 s')
+    expect(resultAt(2, 'error')).toBe('Error at step 2 of 4 after 40 s')
+  })
+})
+
+test('a turn that carries on reopens the ask worked on last', () => {
+  const done = completed(working(), 'turn-1', 'answer', T0 + SEC)
+  const board = started(done, '', 't2', false, T0 + 2 * SEC, [])
+
+  expect(states(board)).toEqual(['1 working'])
+  expect(ask(board).turnId).toBe('t2')
+})
+
+test('of two asks in one turn, news goes on with the plan that is not through', () => {
+  const steps = ['Wait', 'Say done']
+  const plan = planned(working('long'), { steps, minutes: 1 }, T0, [])
+  const typed = submitted(plan, 'short', true, T0 + SEC, [])
+  const both = delivered(typed, 'short', T0 + 2 * SEC)
+  const done = completed(both, 'turn-1', 'answer', T0 + 3 * SEC)
+  const news = '<task-notification>\n<task-id>b1</task-id>\n</task-notification>'
+  const board = started(done, news, 't2', false, T0 + 4 * SEC, [])
+
+  expect(states(done)).toEqual(['1 done', '2 done'])
+  expect(states(board)).toEqual(['1 working', '2 done'])
+})
+
+test('a command that needed no turn leaves no row', () => {
+  const done = completed(working(), 'turn-1', 'answer', T0 + SEC)
+  const typed = (board: Board) => submitted(board, '/odd', false, T0 + SEC, [])
+
+  // The engine may tell that the session is idle, or say nothing at all.
+  expect(after(typed(EMPTY), 20 * SEC).asks).toEqual([])
+  expect(states(after(typed(done), 20 * SEC))).toEqual(['1 done'])
+  expect(
+    after(sessionIs(typed(EMPTY), 'idle', T0 + SEC), 20 * SEC).asks,
+  ).toEqual([])
+})

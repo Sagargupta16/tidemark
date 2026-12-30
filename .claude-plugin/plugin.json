@@ -1,0 +1,16 @@
+{
+  "name": "tidemark",
+  "displayName": "Tidemark",
+  "version": "0.1.0",
+  "description": "A small box by the prompt with one row per ask: steps finished of steps planned, time spent, and the time left as an honest range.",
+  "author": {
+    "name": "Sagar Gupta",
+    "url": "https://github.com/Sagargupta16"
+  },
+  "homepage": "https://github.com/Sagargupta16/tidemark",
+  "repository": "https://github.com/Sagargupta16/tidemark",
+  "license": "MIT",
+  "keywords": ["progress", "progress-bar", "eta", "time-left", "steps", "mod"],
+  "engines": { "claude-code": ">=2.1.337" },
+  "types": "./types/index.d.ts"
+}

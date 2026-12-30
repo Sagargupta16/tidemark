@@ -1,0 +1,13 @@
+# written for the editor by a session that runs this folder with --plugin-dir
+.claude-plugin/types/
+/tsconfig.json
+
+node_modules/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+
+# scratch output from local runs
+.scratch/

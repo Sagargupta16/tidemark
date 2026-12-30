@@ -1,0 +1,19 @@
+{
+  "name": "tidemark",
+  "owner": {
+    "name": "Sagar Gupta",
+    "url": "https://github.com/Sagargupta16"
+  },
+  "metadata": {
+    "description": "One plugin that shows how far each ask is and how long it may still take."
+  },
+  "plugins": [
+    {
+      "name": "tidemark",
+      "source": "./",
+      "description": "1 mod (the box and the tool Claude reports its steps with) and 1 skill (help).",
+      "license": "MIT",
+      "category": "productivity"
+    }
+  ]
+}
