@@ -383,6 +383,22 @@ describe('the prompt', () => {
     expect(seen.context[1]).toContain('ask 2, sent while you work')
   })
 
+  test('gets its number and row with a note of the app in front', async ($, on) => {
+    const { seen } = engine(on)
+    const text =
+      '<system-reminder>\nTwo linked sessions are running.\n</system-reminder>\nsort the list'
+    await open($)
+    await ask($, text)
+    await begin($, text, 't1')
+
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+    expect(seen.context[0]).toContain('this prompt is ask 1')
+    expect(await ui.find({ type: 'Text', text: /^sort the list$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /linked sessions/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
   test('of a program gets no number', async ($, on) => {
     const { seen } = engine(on)
     await open($)

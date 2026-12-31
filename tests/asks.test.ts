@@ -78,6 +78,9 @@ const agent = (id: string, startTime: number): Agent => ({
 const echo = (name: string, args = '') =>
   `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`
 
+/** What the Desktop app can put in front of the words a person typed. */
+const NOTE = '<system-reminder>\nTwo linked sessions are running.\n</system-reminder>'
+
 const states = (board: Board) =>
   board.asks.map(({ number, state }) => `${number} ${state}`)
 
@@ -105,6 +108,13 @@ describe('what counts as an ask', () => {
     expect(sent('<pasted_content id="1">log</pasted_content>')).toBe(true)
     expect(sent('', { hasAttachment: true })).toBe(true)
     expect(sent('')).toBe(false)
+  })
+
+  test('words behind a note of the app do, the note alone does not', () => {
+    expect(sent(`${NOTE}\nsort the list`)).toBe(true)
+    expect(sent(`${NOTE}\n${NOTE}\nsort the list`)).toBe(true)
+    expect(sent(NOTE)).toBe(false)
+    expect(sent(`${NOTE}\n<task-notification>x</task-notification>`)).toBe(false)
   })
 })
 
@@ -592,6 +602,14 @@ test('a turn that carries on reopens the ask worked on last', () => {
 
   expect(states(board)).toEqual(['1 working'])
   expect(ask(board).turnId).toBe('t2')
+})
+
+test('a report with a note of the app in front carries on as well', () => {
+  const answered = completed(working(), 'turn-1', 'answer', T0 + SEC)
+  const text = `${NOTE}\n<task-notification>x</task-notification>`
+  const board = started(answered, text, 't2', false, T0 + 2 * SEC, [])
+
+  expect(states(board)).toEqual(['1 working'])
 })
 
 test('of two asks in one turn, news goes on with the plan that is not through', () => {

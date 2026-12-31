@@ -89,7 +89,14 @@ export type Submission = {
   command: string | null
 }
 
-const isMachineText = (text: string) => MACHINE.test(text.trim())
+/** A text without the notes that the app or the engine adds for the model. */
+const withoutNotes = (text: string): string =>
+  text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim()
+
+/** How a message begins. A note in front of other words is not its start. */
+const opening = (text: string): string => withoutNotes(text) || text.trim()
+
+const isMachineText = (text: string) => MACHINE.test(opening(text))
 
 export const isPerson = (origin: string) => PERSON.has(origin)
 
@@ -114,8 +121,7 @@ const withPaste = (text: string): string => flat(text.replace(/<[^>]*>/g, ' '))
 
 /** The person's own words, or the paste when there is nothing else. */
 const ownWords = (text: string): string =>
-  oneLine(text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ')) ||
-  withPaste(text)
+  oneLine(withoutNotes(text)) || withPaste(text)
 
 export const titleOf = (text: string): string =>
   ownWords(text).slice(0, TITLE_LENGTH) || NO_WORDS
@@ -281,7 +287,7 @@ const inside = (asks: readonly Ask[], text: string): Ask[] => {
 
 /** The asks still waiting for a turn that one with these first words is for. */
 const sentAs = (waiting: readonly Ask[], text: string): Ask[] => {
-  const [, command] = COMMAND.exec(text.trim()) ?? []
+  const [, command] = COMMAND.exec(opening(text)) ?? []
 
   if (command !== undefined) {
     const typed = waiting.filter(isCommand)
@@ -329,8 +335,8 @@ export const started = (
     return takeUp(own)
   }
 
-  if (CARRIES_ON.test(text.trim())) {
-    const [, sender, task] = REPORTER.exec(text.trim()) ?? []
+  if (CARRIES_ON.test(opening(text))) {
+    const [, sender, task] = REPORTER.exec(opening(text)) ?? []
     const id = sender ?? task ?? ''
     const shown = inView(board)
     const last =

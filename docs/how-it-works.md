@@ -71,6 +71,7 @@ Claude Code has a task list of its own, but newer models do not get it by defaul
 Each of these shaped a rule in `asks.ts` or `register.tsx`:
 
 - A prompt typed over a running turn reaches Claude inside that turn, wrapped in a note. One turn can hold two asks.
+- The Desktop app can put a note of its own in front of the words you typed, in the same message: the list of linked sessions, for example (seen on 2026-12-31). So how a message begins is judged without such notes. A message that is only a note is not an ask.
 - A command that runs a skill begins its turn with `<command-message>`, not with the words you typed. Typed over a running turn, it is announced only when it runs, so `Next:` cannot show it before.
 - Some commands need no turn at all. A row begins with its turn, and a prompt that gets none within 10 seconds is dropped.
 - Nothing tells a plugin that you took a waiting prompt back with the Up key. A later prompt that holds all its words is the sign, or one behind it that has begun.
