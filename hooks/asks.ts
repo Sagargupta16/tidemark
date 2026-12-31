@@ -121,7 +121,7 @@ const withPaste = (text: string): string => flat(text.replace(/<[^>]*>/g, ' '))
 
 /** The person's own words, or the paste when there is nothing else. */
 const ownWords = (text: string): string =>
-  oneLine(withoutNotes(text)) || withPaste(text)
+  oneLine(withoutNotes(text)) || withPaste(opening(text))
 
 export const titleOf = (text: string): string =>
   ownWords(text).slice(0, TITLE_LENGTH) || NO_WORDS

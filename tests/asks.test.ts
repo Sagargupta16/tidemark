@@ -130,6 +130,12 @@ describe('the title', () => {
       'a log',
     )
   })
+
+  test('leaves out a note of the app in front of a paste', () => {
+    expect(
+      titleOf(`${NOTE}\n<pasted_content id="7">a log</pasted_content>`),
+    ).toBe('a log')
+  })
 })
 
 test('a title and a step hold no control characters: the engine draws none', () => {
