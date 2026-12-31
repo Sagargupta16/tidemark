@@ -34,7 +34,7 @@ A tidemark is the line that shows how far the water has come. The asks in the pi
 
 1. **You press Enter.** The box shows the time spent and a first range, taken from past asks that took longer than this one so far.
 2. **Claude sends its steps and its own guess.** The guess is corrected by how far off its earlier ones were. Without earlier ones it stands for half to double the time.
-3. **Each step that Claude begins moves the bar.** It also makes a new range, in which the pace of the finished steps counts more each time. In between, the range is held, so the time left counts down.
+3. **Each step that Claude begins moves the bar.** It also makes a new range, in which the pace of the finished steps counts more each time. In between, the range is held, so the time left counts down, until the time spent has doubled since the last one (after a minute at the earliest).
 4. **The answer ends the ask.** Its time and Claude's guess are kept for the next one, as numbers without words.
 
 It starts with 40 times that stand for 4,180 asks from my own sessions, so the first days fit my work better than yours. Each ask you finish is added, up to 200. [docs/how-it-works.md](docs/how-it-works.md) has the formulas, how they were judged and what could not be.
