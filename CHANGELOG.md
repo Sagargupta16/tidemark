@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.1] - 2026-12-31
+
+- Fixed: an ask had no row when the Desktop app put a note of its own in front of your words, such as the list of linked sessions. The plugin took the whole message for one that a program wrote. In two weeks of one developer's sessions that was 17 of 332 prompts.
+
 ## [0.1.0] - 2026-12-31
 
 First version.

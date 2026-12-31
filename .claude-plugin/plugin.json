@@ -1,7 +1,7 @@
 {
   "name": "tidemark",
   "displayName": "Tidemark",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A small box by the prompt with one row per ask: steps finished of steps planned, time spent, and the time left as an honest range.",
   "author": {
     "name": "Sagar Gupta",
