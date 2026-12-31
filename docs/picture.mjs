@@ -1,9 +1,11 @@
-// Draws the pictures of the README. The two asks in them are made up; every word
-// and number a row shows comes from the plugin's own code. Run it after a change
-// to the wording, the times or the bar:
+// Draws the pictures of the README: the box (box-*.svg), then where its range
+// comes from (how-it-works-*.svg). The asks in them are made up; every word and
+// number a row shows comes from the plugin's own code. Run it after a change to
+// the wording, the times or the bar:
 //
 //   node docs/picture.mjs
 
+import { deepEqual, ok } from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 
@@ -20,12 +22,18 @@ const {
   inLine,
   inView,
   planned,
+  sampleOf,
   started,
   submitted,
   ticked,
 } = await import('../hooks/asks.ts')
 const { sizeIn } = await import('../hooks/bar.ts')
-const { resultText, stepText, timeText } = await import('../hooks/text.ts')
+const { fromGuess, fromPace, fromPast, PAST_MS, quantile } = await import(
+  '../hooks/estimate.ts'
+)
+const { resultText, spentText, stepText, timeText } = await import(
+  '../hooks/text.ts'
+)
 
 const FIRST = 'Add dark mode'
 const SECOND = 'Write the release note'
@@ -68,15 +76,22 @@ const LOOP = 19
 /** The scene a program shows that does not play the animation. */
 const STILL = 3
 
-const play = () => {
+/** The board at every fifth second, moved on as the plugin's clock does it. */
+const boardsOf = (events, until, past) => {
   const boards = new Map()
   let board = EMPTY
 
-  for (let second = 0; second <= 430; second += 5) {
+  for (let second = 0; second <= until; second += 5) {
     const now = second * 1000
-    board = ticked(EVENTS[second]?.(board, now) ?? board, now, [])
+    board = ticked(events[second]?.(board, now) ?? board, now, past)
     boards.set(second, board)
   }
+
+  return boards
+}
+
+const play = () => {
+  const boards = boardsOf(EVENTS, 430, [])
 
   return SCENES.map(({ second, from }, index) => {
     const held = boards.get(second)
@@ -144,20 +159,21 @@ const BLUE = '#3b82f6'
 const GREY = '#8b95a5'
 
 const round = value => Number(value.toFixed(2))
-/** A second as its place in the loop, from 0 to 1. */
-const share = second => Number((second / LOOP).toFixed(4))
 const escaped = text =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+/** A second as its place in the loop, from 0 to 1. */
+const shareOf = (second, loop) => Number((second / loop).toFixed(4))
+const share = second => shareOf(second, LOOP)
 
 /** One property over the whole loop. A point is [second, value, moves?]. */
-const over = (name, points, tag = 'animate', extra = '') => {
-  const all = [[0, points[0][1]], ...points, [LOOP, points.at(-1)[1]]]
-  const times = all.map(([second]) => share(second))
+const over = (name, points, tag = 'animate', extra = '', loop = LOOP) => {
+  const all = [[0, points[0][1]], ...points, [loop, points.at(-1)[1]]]
+  const times = all.map(([second]) => shareOf(second, loop))
   const eases = all
     .slice(1)
     .map(([, , moves]) => (moves ? '.22 1 .36 1' : '0 0 1 1'))
 
-  return `<${tag} attributeName="${name}"${extra} dur="${LOOP}s" repeatCount="indefinite" calcMode="spline" keyTimes="${times.join(';')}" keySplines="${eases.join(';')}" values="${all.map(([, value]) => value).join(';')}"/>`
+  return `<${tag} attributeName="${name}"${extra} dur="${loop}s" repeatCount="indefinite" calcMode="spline" keyTimes="${times.join(';')}" keySplines="${eases.join(';')}" values="${all.map(([, value]) => value).join(';')}"/>`
 }
 
 /** Seen from one second to another, gone at once and not blended. */
@@ -416,3 +432,413 @@ for (const { asks, next, from } of scenes) {
     next,
   )
 }
+
+// ------------------------------------------------------------- how it works
+// One more made-up ask, on a computer with eight made-up asks behind it. Each
+// row is a moment: what happens, the range on one line of minutes, the words in
+// the box.
+
+const MINUTE = 60_000
+const ASK = 'Add a search page'
+const PLAN = ['Read the code', 'Build the index', 'Write the page', 'Run the tests']
+const GUESS = 10
+/** Minutes that Claude guessed for the asks before, and that they took. */
+const BEFORE = [
+  [5, 3],
+  [12, 7],
+  [3, 2],
+  [8, 6],
+  [15, 8],
+  [6, 3],
+  [20, 14],
+  [4, 3],
+].map(([guess, took], index) => ({
+  startedAt: index + 1,
+  ms: took * MINUTE,
+  steps: PLAN.length,
+  guessMs: guess * MINUTE,
+  ticks: [],
+}))
+
+const moments = (() => {
+  const boards = boardsOf(
+    {
+      0: (board, now) =>
+        started(submitted(board, ASK, false, now, BEFORE), ASK, 'a', true, now, BEFORE),
+      20: (board, now) => planned(board, { steps: PLAN, minutes: GUESS }, now, BEFORE),
+      80: (board, now) => planned(board, { at: 2 }, now, BEFORE),
+      170: (board, now) => planned(board, { at: 3 }, now, BEFORE),
+      280: (board, now) => planned(board, { at: 4 }, now, BEFORE),
+      370: (board, now) => completed(board, 'a', 'answer', now),
+    },
+    370,
+    BEFORE,
+  )
+
+  return [5, 20, 170, 280, 370].map(second => boards.get(second).asks[0])
+})()
+
+/** The rows say what the range is made of. Here that is worked out again. */
+const past = [...PAST_MS, ...BEFORE.map(({ ms }) => ms)].sort((a, b) => a - b)
+const guessed = fromGuess(GUESS * MINUTE, BEFORE)
+const mixed = ({ spentMs, finished, steps }) => {
+  const pace = fromPace(spentMs, finished, steps.length)
+  const part = finished / steps.length
+  const mix = end => Math.max(spentMs, pace[end] ** part * guessed[end] ** (1 - part))
+
+  return { low: mix('low'), high: mix('high') }
+}
+const PACE = moments.map(({ finished, steps }) => (finished / steps.length) * 100)
+
+deepEqual(moments[0].expected, { low: quantile(past, 0.2), high: quantile(past, 0.8) })
+deepEqual(moments[0].expected, fromPast(0, BEFORE))
+deepEqual(moments[1].expected, guessed)
+deepEqual(moments[2].expected, mixed(moments[2]))
+deepEqual(moments[3].expected, mixed(moments[3]))
+ok(
+  moments.every(
+    ({ expected: { low, high } }) =>
+      low < moments[4].spentMs && moments[4].spentMs < high,
+  ),
+)
+
+const kept = sampleOf(moments[4])
+const ROWS = [
+  [`You ask: ${ASK}`, 'middle 60% of the past asks that took longer'],
+  [
+    `Claude plans ${PLAN.length} steps, guesses ${GUESS} min`,
+    'its guess, corrected by its earlier misses',
+  ],
+  ...[2, 3].map(index => [
+    `Claude begins step ${moments[index].finished + 1}`,
+    `guess ${100 - PACE[index]}%, pace of the finished steps ${PACE[index]}%`,
+  ]),
+  [
+    'Claude answers',
+    `kept for the next ask: ${spentText(kept.ms)}, guessed ${kept.guessMs / MINUTE}`,
+  ],
+]
+
+const RANGE_LOOP = 15
+/** When the finished picture goes, and when each row comes back. */
+const CLEAR = 1
+const BEATS = [1.7, 3.7, 6.1, 7.9, 9.7]
+/** When the real end begins to rise through the ranges, and for how long. */
+const RISE = 10.6
+const RISEN = 1.5
+const LONGEST = 20
+
+const isLong = ms => ms > LONGEST * MINUTE
+/** The whole story in words, also printed for the text beside the picture. */
+const told = [
+  ...ROWS.map(([what, source], index) => {
+    const ask = moments[index]
+    const words =
+      ask.state === 'done' ? Object.values(resultText(ask)).join('') : timeText(ask)
+
+    return `${what} (${source}). The box: ${words}.`
+  }),
+  `The real end lies inside every range. ${past.filter(isLong).length} of the ${past.length} past asks took longer than the ${LONGEST} minutes shown.`,
+].join(' ')
+
+const RANGE_LAYOUTS = {
+  wide: {
+    width: 880,
+    text: 38,
+    chart: { x: 326, width: 230, mid: 31 },
+    box: { x: 592, y: 8, width: 252, height: 46 },
+    head: 54,
+    row: 62,
+    foot: 44,
+    lines: [27, 46],
+    title: 14,
+    small: 12.5,
+    bar: 56,
+  },
+  phone: {
+    width: 340,
+    text: 20,
+    chart: { x: 20, width: 300, mid: 53 },
+    box: { x: 20, y: 68, width: 300, height: 27 },
+    head: 54,
+    row: 106,
+    foot: 60,
+    lines: [20, 37],
+    title: 13,
+    small: 11.5,
+    bar: 56,
+  },
+}
+
+const drawRange = (theme, layout) => {
+  const color = THEMES[theme]
+  const isPhone = layout === 'phone'
+  const size = RANGE_LAYOUTS[layout]
+  const { width, chart, box, head, row, small } = size
+  const height = head + row * ROWS.length + size.foot
+  const topOf = index => head + row * index
+  const side = isPhone ? 14 : 28
+  const thin = `stroke="${color.dim}" stroke-opacity=".3"`
+  const at = ms => round(chart.x + (chart.width * ms) / (LONGEST * MINUTE))
+  const loop = (name, points) => over(name, points, 'animate', '', RANGE_LOOP)
+  const text = (words, x, y, kind, anchor = 'start') =>
+    `<text class="${kind}" x="${round(x)}" y="${round(y)}" text-anchor="${anchor}">${words}</text>`
+  /** There at rest, gone at the clear, back at its beat. */
+  const enter = (from, content) =>
+    `<g>${loop('opacity', [
+      [CLEAR, 1],
+      [CLEAR + 0.3, 0],
+      [from, 0],
+      [from + 0.3, 1],
+    ])}${content}</g>`
+  /** A property that is `value` at rest and comes from `first` at its beat. */
+  const come = (name, first, value, from, takes = 0.7) =>
+    loop(name, [
+      [CLEAR + 0.3, value],
+      [CLEAR + 0.31, first],
+      [from, first],
+      [from + takes, value, true],
+    ])
+
+  /** Where the end is expected; it comes from the range known before. */
+  const rangeOf = ({ low, high }, mid, before, from) => {
+    const [x, end, first, last] = [low, high, before.low, before.high].map(at)
+
+    return `<rect x="${x}" y="${mid - 8}" width="${round(end - x)}" height="16" rx="4" fill="${BLUE}" fill-opacity=".24" stroke="${BLUE}">${
+      x === first && end === last
+        ? ''
+        : come('x', first, x, from) +
+          come('width', round(last - first), round(end - x), from)
+    }</rect>`
+  }
+  const spentOf = (ms, mid, from) => {
+    const wide = Math.max(4, round(at(ms) - chart.x))
+
+    return `<rect x="${chart.x}" y="${mid - 3}" width="${wide}" height="6" rx="2" fill="${BLUE}">${come('width', 0, wide, from)}</rect>`
+  }
+  const tickOf = (x, mid) => `M${x} ${mid - 6}v12`
+  const dashed = (x, end, mid) =>
+    `<rect x="${x}" y="${mid - 8}" width="${round(end - x)}" height="16" rx="4" fill="none" stroke="${color.dim}" stroke-dasharray="3 3"/>`
+  const diamond = (x, mid) =>
+    `<path d="M${x} ${mid - 5}l5 5-5 5-5-5z" fill="${color.text}"/>`
+
+  const charts = moments.map((ask, index) => {
+    const mid = topOf(index) + chart.mid
+    const beat = BEATS[index]
+    const before = moments[index - 1]?.expected
+    const spent = spentOf(ask.spentMs, mid, beat + 0.1)
+
+    if (index === 0) {
+      const ticks = past.filter(ms => !isLong(ms)).map(ms => tickOf(at(ms), mid))
+      const all = { low: 0, high: LONGEST * MINUTE }
+
+      return enter(
+        beat,
+        `<path d="${ticks.join('')}" stroke="${color.dim}"/>${rangeOf(ask.expected, mid, all, beat + 0.4)}${spent}`,
+      )
+    }
+
+    if (index === 1) {
+      // First as wide as a guess nobody has checked, then corrected.
+      const raw = fromGuess(GUESS * MINUTE, [])
+
+      return enter(
+        beat,
+        `${dashed(at(raw.low), at(raw.high), mid)}${rangeOf(ask.expected, mid, raw, beat + 0.8)}${diamond(at(GUESS * MINUTE), mid)}${spent}`,
+      )
+    }
+
+    const range = ask.state === 'done' ? ask.firstExpected : ask.expected
+
+    return enter(
+      beat,
+      rangeOf(range, mid, ask.state === 'done' ? range : before, beat + 0.2) + spent,
+    )
+  })
+
+  const boxes = moments.map((ask, index) => {
+    const top = topOf(index) + box.y
+    const left = box.x + 12
+    const step = stepText(ask, false)
+    const isDone = ask.state === 'done'
+    const { word, rest } = resultText(ask)
+    const time = isDone
+      ? `<tspan class="done">${word}</tspan>${escaped(rest)}`
+      : escaped(timeText(ask))
+    const base = top + box.height / 2 + small * 0.35
+    const frame = `<rect x="${box.x}" y="${top}" width="${box.width}" height="${box.height}" rx="8" fill="${color.field}" ${thin}/>`
+
+    if (isDone || step === null) {
+      return enter(BEATS[index] + 0.5, frame + text(time, left, base, 'small'))
+    }
+
+    const gap = 3
+    const part = (size.bar - gap * (PLAN.length - 1)) / PLAN.length
+    const barAt = isPhone ? base : top + 36
+    const parts = PLAN.map((_, place) => {
+      const isAhead = place > ask.finished
+
+      return `<rect x="${round(left + place * (part + gap))}" y="${round(barAt - small * 0.33 - 3)}" width="${round(part)}" height="6" rx="3" fill="${isAhead ? GREY : BLUE}" opacity="${isAhead ? 0.35 : place === ask.finished ? 0.45 : 1}"/>`
+    })
+    const words = left + size.bar + 10
+
+    return enter(
+      BEATS[index] + 0.5,
+      frame +
+        parts.join('') +
+        (isPhone
+          ? text(time, words, base, 'small')
+          : text(time, left, top + 19, 'small') +
+            text(escaped(step), words, top + 36, 'small')),
+    )
+  })
+
+  // The real end rises from the last row to the past asks in the first.
+  const end = at(kept.ms) + 1
+  const pieces = moments.map((_, index) => {
+    const mid = topOf(index) + chart.mid
+    const [low, high] = isPhone
+      ? [mid + 11, mid - 11]
+      : [
+          index === moments.length - 1 ? mid + 11 : topOf(index + 1),
+          index === 0 ? mid - 11 : topOf(index),
+        ]
+    const takes = RISEN / moments.length
+    const from = RISE + takes * (moments.length - 1 - index)
+
+    return enter(
+      from,
+      `<path d="M${end} ${low}V${high}" stroke="${color.done}" stroke-width="2" pathLength="1" stroke-dasharray="1 1">${loop(
+        'stroke-dashoffset',
+        [
+          [CLEAR + 0.3, 0],
+          [CLEAR + 0.31, 1],
+          [from, 1],
+          [from + takes, 0],
+        ],
+      )}</path>`,
+    )
+  })
+
+  const spot = index => topOf(index) + 2
+  const highlight = `<rect x="${side - 6}" y="${spot(ROWS.length - 1)}" width="${width - 2 * side + 12}" height="${row - 4}" rx="8" fill="${BLUE}" fill-opacity=".1" stroke="${BLUE}" stroke-width="1.5">${loop(
+    'opacity',
+    [
+      [CLEAR, 1],
+      [CLEAR + 0.3, 0],
+      [BEATS[0] - 0.3, 0],
+      [BEATS[0], 1],
+    ],
+  )}${loop('y', [
+    [CLEAR + 0.3, spot(ROWS.length - 1)],
+    [CLEAR + 0.31, spot(0)],
+    ...BEATS.slice(1).flatMap((beat, index) => [
+      [beat - 0.5, spot(index)],
+      [beat, spot(index + 1), true],
+    ]),
+  ])}</rect>`
+
+  const minutes = [0, 5, 10, 15, 20]
+  const lines = minutes.map(minute => {
+    const x = at(minute * MINUTE)
+
+    return isPhone
+      ? moments.map((_, index) => `M${x} ${topOf(index) + chart.mid - 9}v18`).join('')
+      : `M${x} ${head}V${topOf(ROWS.length)}`
+  })
+  const rules = [...ROWS.keys(), ROWS.length].map(
+    index => `M${side} ${topOf(index)}H${width - side}`,
+  )
+  const labels = minutes.map(minute => {
+    const isLast = minute === LONGEST
+    // The first and the last one stay inside the narrow picture.
+    const anchor =
+      !isPhone || (minute > 0 && !isLast) ? 'middle' : isLast ? 'end' : 'start'
+
+    return text(
+      isLast ? `${minute} min` : minute,
+      at(minute * MINUTE),
+      head - 9,
+      'small',
+      anchor,
+    )
+  })
+
+  const legend = [
+    [
+      x => `<rect x="${x}" y="-7" width="18" height="6" rx="2" fill="${BLUE}"/>`,
+      'time spent',
+    ],
+    [
+      x =>
+        `<rect x="${x}" y="-11" width="18" height="13" rx="4" fill="${BLUE}" fill-opacity=".24" stroke="${BLUE}"/>`,
+      'expected end',
+    ],
+    [
+      x => `<path d="M${x + 5} -10v12m4-12v12m5-12v12" stroke="${color.dim}"/>`,
+      'past asks',
+    ],
+    [
+      x =>
+        `<rect x="${x}" y="-11" width="18" height="13" rx="4" fill="none" stroke="${color.dim}" stroke-dasharray="3 3"/>`,
+      'guess before its correction',
+    ],
+    [
+      x => `<path d="M${x + 9} -11v13" stroke="${color.done}" stroke-width="2"/>`,
+      'real end',
+    ],
+  ]
+  const places = isPhone
+    ? [
+        [20, 0],
+        [116, 0],
+        [226, 0],
+        [20, 20],
+        [226, 20],
+      ]
+    : [
+        [120, 0],
+        [230, 0],
+        [356, 0],
+        [464, 0],
+        [678, 0],
+      ]
+  const footer = legend
+    .map(([swatch, words], index) => {
+      const [x, down] = places[index]
+
+      return `<g transform="translate(0 ${topOf(ROWS.length) + 27 + down})">${swatch(x)}${text(words, x + 25, 0, 'small')}</g>`
+    })
+    .join('\n')
+
+  const heads = isPhone
+    ? text('Where the time left comes from', size.text, 24, 'title')
+    : text('What happens', size.text, head - 9, 'title') +
+      text('What the box shows', box.x, head - 9, 'title')
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="range-name range-about">
+<title id="range-name">Where the time left comes from</title>
+<desc id="range-about">${escaped(told)}</desc>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.title{font-size:${size.title}px;font-weight:600;fill:${color.text}}.small{font-size:${small}px;fill:${color.dim};font-variant-numeric:tabular-nums}.done{fill:${color.done};font-weight:600}</style>
+<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="14" fill="${color.window}" stroke="${color.edge}"/>
+<path d="${rules.join('')}" ${thin}/>
+<path d="${lines.join('')}" ${thin}/>
+${heads}${labels.join('')}
+${highlight}
+${ROWS.map(([what, source], index) => text(escaped(what), size.text, topOf(index) + size.lines[0], 'title') + text(escaped(source), size.text, topOf(index) + size.lines[1], 'small')).join('\n')}
+${charts.join('\n')}
+${boxes.join('\n')}
+${pieces.join('\n')}
+${footer}
+</svg>
+`
+}
+
+for (const layout of Object.keys(RANGE_LAYOUTS)) {
+  for (const theme of Object.keys(THEMES)) {
+    const name = `how-it-works-${theme}${layout === 'phone' ? '-phone' : ''}.svg`
+    writeFileSync(new URL(name, import.meta.url), drawRange(theme, layout))
+  }
+}
+
+console.log(told)
