@@ -349,7 +349,7 @@ const draw = (theme, layout) => {
     ])}${parts.join('')}</g>`,
     ...runs(({ asks }) =>
       asks[0].state === 'working' && asks[0].steps.length > 0
-        ? stepText(asks[0], false)
+        ? stepText(asks[0], null)
         : null,
     ).map(({ words, from, to, isStill }) =>
       text(
@@ -426,7 +426,7 @@ for (const { asks, next, from } of scenes) {
     from,
     asks.map(ask =>
       ask.state === 'working'
-        ? [ask.title, timeText(ask), stepText(ask, false)]
+        ? [ask.title, timeText(ask), stepText(ask, null)]
         : [ask.title, Object.values(resultText(ask)).join('')],
     ),
     next,
@@ -659,7 +659,7 @@ const drawRange = (theme, layout) => {
   const boxes = moments.map((ask, index) => {
     const top = topOf(index) + box.y
     const left = box.x + 12
-    const step = stepText(ask, false)
+    const step = stepText(ask, null)
     const isDone = ask.state === 'done'
     const { word, rest } = resultText(ask)
     const time = isDone

@@ -12,7 +12,7 @@ claude plugin test .
 claude --plugin-dir .
 ```
 
-`validate` lists what the code hooks and calls, `test` runs 123 tests in about a second. Neither needs a login or a network. The last line opens a session with your copy in place of an installed one and writes the type files that your editor and `tsc -p .` need. CI runs the first two on Ubuntu, Windows and macOS with the newest Claude Code, and on Ubuntu with the oldest one that `plugin.json` allows, also once a week, because the plugin API still moves.
+`validate` lists what the code hooks and calls, `test` runs 133 tests in about a second. Neither needs a login or a network. The last line opens a session with your copy in place of an installed one and writes the type files that your editor and `tsc -p .` need. CI runs the first two on Ubuntu, Windows and macOS with the newest Claude Code, and on Ubuntu with the oldest one that `plugin.json` allows, also once a week, because the plugin API still moves.
 
 [docs/how-it-works.md](docs/how-it-works.md) says which file owns which rule and what the engine does that you would not expect.
 

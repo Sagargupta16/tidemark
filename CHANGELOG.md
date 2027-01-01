@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0] - 2027-01-01
+
+- Added: a row says what it waits for, such as `Waiting for your permission` or `Waiting for your answer`, in place of `Waiting for you`. In the terminal the open permission or question covers the box, so there you will rarely see it. An ask that has answered says so too when it is the agents it left at work that need you.
+- Added: the agents at work have a line with what each one does, also while Claude itself still works: `2 agents at work: Read the routes, Check the tests`. A narrow window cuts the end of that line, never the step.
+- Changed: after the answer the row says `Answered, agents still at work` instead of `2 agents still at work`, and the line below counts and names them.
+- An open session that loads this version starts with an empty box, and its asks count from 1 again.
+
 ## [0.1.2] - 2027-01-01
 
 - Fixed: a step that Claude reported for an ask that had already answered moved the bar of another one. It happens when Claude goes on with an earlier ask, for example after a command in the background has ended. Now the ask it names opens again and the others stay as they are. In three days of one developer's sessions that was 16 of 335 reports with a number.

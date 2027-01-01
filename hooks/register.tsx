@@ -13,6 +13,7 @@ import {
   inLine,
   inView,
   isAsk,
+  isHeld,
   isOpen,
   isPerson,
   isRunning,
@@ -31,7 +32,7 @@ import {
 import type { Agent, StepsCall } from './asks'
 import { lengthsOf, partsOf, pictureOf, sizeIn } from './bar'
 import { samplesIn, withSamples } from './samples'
-import { resultText, stepText, timeText } from './text'
+import { agentsText, resultText, stepText, timeText } from './text'
 
 const TOOL = 'mcp__tidemark__steps'
 const SAMPLES = 'samples-1'
@@ -52,7 +53,7 @@ const WORD_COLORS: Record<string, string> = {
 // Change the tag when the board's fields change: it declines a board that an
 // earlier version left in a running session.
 const board = atom({ plugin: 'tidemark', key: 'board' } as const, EMPTY, {
-  shape: 'board-1',
+  shape: 'board-2',
 })
 
 const DESCRIPTION = `Shows the person how far the ask you are working on is, in a small box by the prompt. Without steps they see only a clock. Use it for every ask that needs more than two tool calls: beside the first one when you can tell, beside the third at the latest. Skip it for a short answer.
@@ -187,10 +188,11 @@ const record = async ($: EngineInterface, asks: readonly Ask[]) => {
 const agentsOf = async ($: EngineInterface): Promise<Agent[]> => {
   const agents = await $.agent.list()
 
-  return agents.map(({ id, parentId, startTime, status, taskStatus }) => ({
+  return agents.map(({ id, parentId, startTime, label, status, taskStatus }) => ({
     id,
     parentId,
     startTime,
+    doing: label ?? '',
     // One that has reported is over, also while a server it started runs on.
     isRunning:
       ['pending', 'running', 'waiting'].includes(status) &&
@@ -367,7 +369,7 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     if (await isOn($)) {
-      await move($, (held, now) => sessionIs(held, e.status, now))
+      await move($, (held, now) => sessionIs(held, e.status, e.waitingFor, now))
     }
 
     return next(e)
@@ -414,7 +416,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const held = await read($, board)
-    const { asks, isWaiting, isListOpen } = held
+    const { asks, waitingFor, isListOpen } = held
     const rows = inView(held).slice(-SHOWN_ASKS)
     const queued = inLine(held)
     const earlier = asks
@@ -449,7 +451,7 @@ export const register: Register = on => {
       </Box>
     )
 
-    const barOf = (ask: Ask, isHeld: boolean) => {
+    const barOf = (ask: Ask, isStopped: boolean) => {
       const parts = partsOf(ask)
 
       if (e.surface !== 'terminal') {
@@ -458,7 +460,7 @@ export const register: Register = on => {
 
         return (
           <Svg
-            source={pictureOf(parts, isHeld, size)}
+            source={pictureOf(parts, isStopped, size)}
             alt={`${ask.finished} of ${parts.length} steps finished`}
             {...size}
           />
@@ -476,7 +478,7 @@ export const register: Register = on => {
                   ? 'suggestion'
                   : part === 'ahead'
                     ? 'subtle'
-                    : isHeld
+                    : isStopped
                       ? 'warning'
                       : 'inactive'
               }
@@ -489,8 +491,9 @@ export const register: Register = on => {
     }
 
     const atWork = (ask: Ask, end: JSX.Element | false) => {
-      const isHeld = isWaiting && ask.state === 'working'
-      const step = stepText(ask, isHeld)
+      const isStopped = isHeld(held, ask)
+      const step = stepText(ask, isStopped ? waitingFor : null)
+      const agents = agentsText(ask)
       const title = (
         <Text weight="semibold" wrap="truncate-end">
           {ask.title}
@@ -502,9 +505,21 @@ export const register: Register = on => {
         </Text>
       )
 
-      if (step === null) {
+      if (step === null && agents === null) {
         return line(title, time, end)
       }
+
+      const words = (text: string | null, isWarning: boolean) => (
+        <Text
+          {...(isWarning ? { color: 'warning' } : { dimColor: true })}
+          size="footnote"
+          wrap="truncate-end"
+        >
+          {text}
+        </Text>
+      )
+      // The agents get a line of their own: beside a step they would be cut.
+      const hasAgentLine = step !== null && agents !== null
 
       return (
         <Box flexDirection="column" gap="xs">
@@ -512,20 +527,15 @@ export const register: Register = on => {
           {line(
             <Box alignItems="center" gap="md">
               {ask.steps.length > 0 && (
-                <Box flexShrink={0}>{barOf(ask, isHeld)}</Box>
+                <Box flexShrink={0}>{barOf(ask, isStopped)}</Box>
               )}
               <Box flexShrink={1} minWidth={0}>
-                <Text
-                  {...(isHeld ? { color: 'warning' } : { dimColor: true })}
-                  size="footnote"
-                  wrap="truncate-end"
-                >
-                  {step}
-                </Text>
+                {words(step ?? agents, isStopped)}
               </Box>
             </Box>,
-            end,
+            !hasAgentLine && end,
           )}
+          {hasAgentLine && line(words(agents, false), end)}
         </Box>
       )
     }

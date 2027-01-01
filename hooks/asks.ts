@@ -9,13 +9,14 @@ export const EMPTY: Board = {
   nextNumber: 1,
   turnId: null,
   countedAt: 0,
-  isWaiting: false,
+  waitingFor: null,
   idleSince: 0,
   isListOpen: false,
 }
 
 const KEPT_ASKS = 50
 const TITLE_LENGTH = 160
+const DOING_LENGTH = 80
 /** Title of an ask that is a picture or a file alone. */
 const NO_WORDS = 'An attachment'
 /** A longer silence between two counts means the PC slept. */
@@ -138,6 +139,20 @@ export const isOpen = (ask: Ask) => isRunning(ask) || ask.state === 'queued'
 export const isUnbegun = ({ state, turnId }: Ask) =>
   state === 'working' && turnId === null
 
+/** What the session itself waits for, never an agent. */
+const OF_SESSION = new Set(['dialog open', 'goal proposal'])
+
+/**
+ * Whether the person keeps this ask from going on: the ones at work in a turn,
+ * or, when there is none, those whose agents are still at work.
+ */
+export const isHeld = ({ asks, waitingFor }: Board, { state }: Ask) =>
+  waitingFor !== null &&
+  (state === 'working' ||
+    (state === 'background' &&
+      !OF_SESSION.has(waitingFor) &&
+      !asks.some(ask => ask.state === 'working' && !isUnbegun(ask))))
+
 /** Its last step has not begun: an answer now is not the end of the plan. */
 export const isShortOfPlan = ({ finished, steps }: Ask) =>
   finished + 1 < steps.length
@@ -224,7 +239,7 @@ export const inView = (board: Board): Ask[] => {
 /** Adds the time since the last count to every ask that is being worked on. */
 export const counted = (board: Board, now: number): Board => {
   const gap = now - board.countedAt
-  const isTime = !board.isWaiting && gap > 0 && gap <= LONGEST_GAP_MS
+  const isTime = board.waitingFor === null && gap > 0 && gap <= LONGEST_GAP_MS
 
   return {
     ...(isTime
@@ -282,7 +297,7 @@ const added = (
     expectedAt: 0,
     firstExpected: null,
     agentIds: [],
-    agents: 0,
+    agents: [],
   }
 
   return {
@@ -540,6 +555,8 @@ export type Agent = {
   id: string
   startTime: number
   isRunning: boolean
+  /** Its latest progress in a few words, or what it was called for. */
+  doing: string
   /** The agent that started it; none when the main conversation did. */
   parentId?: string | undefined
 }
@@ -572,8 +589,9 @@ export const withAgents = (board: Board, agents: readonly Agent[]): Board => {
     asks: board.asks.map(ask => ({
       ...ask,
       agentIds: [...owners.keys()].filter(id => isOf(ask, id)),
-      agents: agents.filter(({ id, isRunning }) => isRunning && isOf(ask, id))
-        .length,
+      agents: agents
+        .filter(({ id, isRunning }) => isRunning && isOf(ask, id))
+        .map(({ doing }) => flat(doing).slice(0, DOING_LENGTH)),
     })),
   }
 }
@@ -614,7 +632,7 @@ export const agentStarted = (
   return change(
     withAgents(given, agents),
     ask =>
-      ask.state === 'done' && ask.agents > 0 && ask.agentIds.includes(id),
+      ask.state === 'done' && ask.agents.length > 0 && ask.agentIds.includes(id),
     ask => ({ ...ask, state: 'background' }),
   )
 }
@@ -628,7 +646,7 @@ export const completed = (
 ): Board => {
   const endState = (ask: Ask): AskState => {
     if (reason === 'answer') {
-      return ask.agents > 0 ? 'background' : 'done'
+      return ask.agents.length > 0 ? 'background' : 'done'
     }
 
     return reason === 'aborted' ? 'stopped' : 'failed'
@@ -649,10 +667,11 @@ export const completed = (
 export const sessionIs = (
   before: Board,
   status: string,
+  waitingFor: string | undefined,
   now: number,
 ): Board => ({
   ...counted(before, now),
-  isWaiting: status === 'waiting',
+  waitingFor: status === 'waiting' ? (waitingFor ?? '') : null,
   idleSince: status === 'idle' ? (before.idleSince ?? now) : null,
 })
 
@@ -676,7 +695,7 @@ export const ticked = (
     turnId === null &&
     (state === 'queued' || now - (board.idleSince ?? now) > START_GRACE_MS)
   const isOver = (ask: Ask) =>
-    ask.agents === 0 &&
+    ask.agents.length === 0 &&
     (ask.state === 'background' ||
       (isLongIdle && isOpen(ask) && ask.turnId !== null))
 

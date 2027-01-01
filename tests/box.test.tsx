@@ -48,6 +48,7 @@ const engine = (
   const clock = mock.clock(on, { now: T0 })
   const agents: {
     id: string
+    label?: string
     startTime: number
     status: string
     taskStatus: string
@@ -199,7 +200,45 @@ describe('the row', () => {
 
     const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
 
-    expect(await ui.find({ type: 'Text', text: /^Waiting for you$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Waiting for your permission$/ })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('puts the agents on a line below the step', async ($, on) => {
+    const { clock, agents } = engine(on)
+    await open($)
+    await ask($, 'review all')
+    await begin($, 'review all', 't1')
+    await $.tool.call({ tool: TOOL, steps: ['Read', 'Write'], minutes: 4 })
+    agents.push(
+      ...['Read the routes', 'Check\nthe tests'].map((label, index) => ({
+        id: `a${index}`,
+        label,
+        startTime: T0 + SEC,
+        status: 'running',
+        taskStatus: 'running',
+      })),
+    )
+    await clock.advance(5 * SEC)
+
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ ...BAND, surface })
+
+      expect(await ui.find({ type: 'Text', text: /^Step 1 of 2: Read$/ })).toBeDefined()
+      expect(
+        await ui.find({
+          type: 'Text',
+          text: /^2 agents at work: Read the routes, Check the tests$/,
+        }),
+      ).toBeDefined()
+      await ui.unmount()
+    }
+
+    await $.session.state({ status: 'waiting', waitingFor: 'worker request' })
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const drawn = await texts(ui)
+    expect(drawn).toContain('Waiting for your permission for an agent at step 1 of 2: Read')
+    expect(drawn).toContain('2 agents at work')
     await ui.unmount()
   })
 
@@ -219,7 +258,7 @@ describe('the row', () => {
 
     const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
     const isAtWork = async () =>
-      (await ui.find({ type: 'Text', text: /1 agent still at work/ })) !== undefined
+      (await ui.find({ type: 'Text', text: /^Answered, agents still at work$/ })) !== undefined
     expect(await isAtWork()).toBe(true)
 
     // It has reported, and a server it started still runs.

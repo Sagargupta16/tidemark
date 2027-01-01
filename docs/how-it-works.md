@@ -23,11 +23,13 @@ All but `register.tsx` are plain functions: they take values and return new ones
 3. Each time it begins the next step it sends that number, again beside another call. The bar moves then and at no other time.
 4. The answer ends the ask. If background agents are still at work, the row stays open until the last one has reported.
 
+While Claude Code waits for you, the asks of the running turn say what for. When no turn runs, it is an agent left at work that waits, so the asks with such agents say it, unless it is a dialog or a proposed goal, which belong to the session. With two such asks open, both do: Claude Code does not tell which agent it is.
+
 An agent works for the ask that called it last. When a message wakes one that had finished, the ask that sent the message waits for it. When a command that an agent left running wakes it, the ask it had opens again.
 
 Every 5 seconds the clock moves on. It counts working time: it stands still while a question or a permission waits for you, and a gap of more than a minute counts as sleep.
 
-Subagents do not get the tool. Their work is part of a step of the main conversation.
+Subagents do not get the tool. Their work is part of a step of the main conversation. The line below the step names them, with the words of Claude Code's own list of agents, read every 5 seconds: the latest progress summary, or the task it was given where there is none.
 
 ## The time left
 
@@ -84,7 +86,7 @@ Each of these shaped a rule in `asks.ts` or `register.tsx`:
 
 ## Where it was looked at
 
-- **Terminal**: real sessions in a pseudo terminal, with short and long asks, agents, commands, prompts typed over a turn, Esc, an open question, 62 to 120 columns, two sessions at once, and a new setup that holds nothing but this plugin.
+- **Terminal**: real sessions in a pseudo terminal, with short and long asks, agents, commands, prompts typed over a turn, Esc, an open question, 62 to 120 columns, two sessions at once, and a new setup that holds nothing but this plugin. On 2027-01-01 the line with the agents, before and after the answer. An open permission covers the box there, so the words for what it waits for were seen in unit tests only.
 - **Desktop app**: in the window of a real chat, and its band on a local page in dark, light and narrow.
 - **VS Code**: unit tests only.
 - **macOS and Linux**: nobody has looked at the box there. CI runs the tests on both.
