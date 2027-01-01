@@ -58,9 +58,10 @@ In the terminal the box is drawn with characters. This one is from a real sessio
 | `up to 14 min left` | The same range when its short end is too short to tell you anything. |
 | `longer than expected (6 to 12 min)` | The range ran out. A new one comes with the next step, or once the time spent has doubled since the last one. |
 | the bar, `Step 2 of 5: Run the tests` | One part per step, moved only when Claude reports it. A short ask has no bar. |
-| `Waiting for you` | A question or a permission is open. The row turns amber. |
+| `Waiting for your permission at step 2 of 5: ...` | Claude cannot go on without you. The row turns amber and says what is open: a permission, a question (`your answer`) or a dialog. In the terminal you see that permission or question itself: it takes the place of the box until you answer. `Waiting for you` alone means that Claude Code gave no reason this version knows. |
 | `Next: ...` | What you typed meanwhile. Claude mostly takes it up inside the running answer, so two asks can be at work at once. |
-| `2 agents still at work` | The answer is there, its background agents are not finished. |
+| `2 agents at work: Read the routes, Check the tests` | The agents that work for this ask and what each one does: its latest progress where Claude Code writes one, else the task it was given. |
+| `Answered, agents still at work` | The answer is there. The ask ends when its background agents do. |
 | `Done in 9 min, guessed 6 to 12 min` | The end beside the first range that was made from Claude's steps, so you can judge the guess. |
 | `Answered at step 2 of 3 after 4 min` | Claude answered before it reported the last step. The row opens again when it goes on. |
 | `Stopped at step 2 of 5 after 3 min` | You stopped it. `Error` in its place means that the turn failed. |
@@ -145,7 +146,7 @@ claude plugin disable tidemark@tidemark
 ## What it costs and keeps
 
 - About 730 tokens per session by Claude Code's own count (`/context all`), and roughly 50 more for each ask and each step report. A report travels beside another tool call, so it adds no round trip.
-- Numbers about finished asks stay on your computer, in Claude Code's plugin store: start, working time, number of steps, Claude's guess, time at each step. The plugin never stores the words of an ask or a step. Claude Code's own transcript holds them, like the rest of the conversation.
+- Numbers about finished asks stay on your computer, in Claude Code's plugin store: start, working time, number of steps, Claude's guess, time at each step. The plugin never stores the words of an ask, a step or an agent. Claude Code's own transcript holds them, like the rest of the conversation.
 - No dependencies, no network calls, no account.
 
 ## What it cannot do

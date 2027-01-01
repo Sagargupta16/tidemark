@@ -76,30 +76,58 @@ export const timeText = ({ expected, spentMs }: Ask): string =>
     ? spentText(spentMs)
     : `${spentText(spentMs)}, ${leftText(expected, spentMs)}`
 
-/** Where an ask at work stands; null while there is nothing to say. */
-export const stepText = (ask: Ask, isWaiting: boolean): string | null => {
-  const { agents, finished, steps } = ask
-  const total = steps.length
+/** What a session waits for, by the engine's word for it. */
+const WAITS: Record<string, string> = {
+  'permission prompt': 'your permission',
+  'sandbox request': 'your permission',
+  'worker request': 'your permission for an agent',
+  'input needed': 'your answer',
+  'goal proposal': 'your answer about a goal',
+  'dialog open': 'you to close a dialog',
+}
 
+/** A word that a later version brings says at least whose turn it is. */
+const waitText = (waitingFor: string): string =>
+  `Waiting for ${WAITS[waitingFor] ?? 'you'}`
+
+/** The agents at work and what each one does; null while there is none. */
+export const agentsText = ({ agents }: Ask): string | null => {
+  if (agents.length === 0) {
+    return null
+  }
+
+  const known = agents.filter(doing => doing !== '')
+
+  return `${count(agents.length, 'agent')} at work${known.length === 0 ? '' : `: ${known.join(', ')}`}`
+}
+
+/**
+ * Where an ask at work stands; null while there is nothing to say. `waitingFor`
+ * is what the person holds it up with, null when they do not.
+ */
+export const stepText = (ask: Ask, waitingFor: string | null): string | null => {
+  const { finished, steps } = ask
+  const total = steps.length
+  const wait = waitingFor === null ? null : waitText(waitingFor)
+
+  // Its agents are named on a line of their own.
   if (ask.state === 'background') {
-    return agents === 0
-      ? 'Background work finished'
-      : `${count(agents, 'agent')} still at work`
+    return wait ?? 'Answered, agents still at work'
   }
 
   if (total === 0) {
-    return isWaiting ? 'Waiting for you' : null
+    return wait
   }
 
   if (finished >= total) {
-    return isWaiting
-      ? 'Waiting for you, all steps finished'
-      : `All ${total} steps finished, writing the answer`
+    return wait === null
+      ? `All ${total} steps finished, writing the answer`
+      : `${wait}, all steps finished`
   }
 
   const step = `tep ${finished + 1} of ${total}: ${steps[finished] ?? ''}`
 
-  return isWaiting ? `Waiting for you at s${step}` : `S${step}`
+  return wait === null ? `S${step}` : `${wait} at s${step}`
 }
 
 /** How an ask ended: a word for the state and the rest of the sentence. */

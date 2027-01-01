@@ -49,8 +49,8 @@ export type Ask = {
   firstExpected: Range | null
   /** Every background agent it started, to know whose a report is. */
   agentIds: string[]
-  /** How many of them still run. */
-  agents: number
+  /** What each of them that still runs is doing, in a few words. */
+  agents: string[]
 }
 
 export type Board = {
@@ -60,7 +60,8 @@ export type Board = {
   turnId: string | null
   /** The moment up to which working time has been counted. */
   countedAt: number
-  isWaiting: boolean
+  /** What the session waits for, in the engine's words; null while it does not. */
+  waitingFor: string | null
   /** Since when nothing has been at work; null while something is. */
   idleSince: number | null
   isListOpen: boolean

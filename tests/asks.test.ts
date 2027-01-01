@@ -8,6 +8,7 @@ import {
   inLine,
   inView,
   isAsk,
+  isHeld,
   planned,
   refused,
   sampleOf,
@@ -72,6 +73,7 @@ const agent = (id: string, startTime: number): Agent => ({
   id,
   startTime,
   isRunning: true,
+  doing: `work of ${id}`,
 })
 
 /** How a turn begins that a command started, as a live session showed it. */
@@ -163,8 +165,8 @@ describe('one ask', () => {
   })
 
   test('stops its clock while it waits for the person', () => {
-    const asked = sessionIs(after(working(), 30 * SEC), 'waiting', T0 + 30 * SEC)
-    const answered = sessionIs(after(asked, 5 * MIN), 'busy', T0 + 330 * SEC)
+    const asked = sessionIs(after(working(), 30 * SEC), 'waiting', 'input needed', T0 + 30 * SEC)
+    const answered = sessionIs(after(asked, 5 * MIN), 'busy', undefined, T0 + 330 * SEC)
 
     expect(ask(after(answered, 10 * SEC)).spentMs).toBe(40 * SEC)
   })
@@ -391,7 +393,7 @@ describe('asks typed while another one runs', () => {
 
   test('do not stay open for ever when nothing announced them', () => {
     const answered = completed(two, 'turn-1', 'answer', T0 + 2 * SEC)
-    const idle = sessionIs(answered, 'idle', T0 + 2 * SEC)
+    const idle = sessionIs(answered, 'idle', undefined, T0 + 2 * SEC)
 
     expect(states(after(idle, 5 * SEC))).toEqual(['1 done', '2 queued'])
     expect(states(after(idle, 20 * SEC))).toEqual(['1 done'])
@@ -517,6 +519,44 @@ describe('background agents', () => {
     expect(ask(after(board, 10 * SEC)).spentMs).toBe(30 * SEC)
   })
 
+  test('are kept with what each one does, on one line and not too long', () => {
+    const a8 = { ...agent('a8', T0 + 12 * SEC), doing: `reading\n${'x'.repeat(200)}` }
+    const { agents } = ask(answered(a6, over(a7), a8))
+
+    expect(agents).toHaveLength(2)
+    expect(agents[0]).toBe('work of a6')
+    expect(agents[1]).toMatch(/^reading x+$/)
+    expect(agents[1]!.length).toBeLessThan(100)
+  })
+
+  test('hold the ask up for the person only when no other one is at work', () => {
+    const held = sessionIs(answered(a6), 'waiting', 'permission prompt', T0 + 20 * SEC)
+    const second = working('another one', answered(a6), T0 + 20 * SEC)
+    const both = sessionIs(second, 'waiting', 'permission prompt', T0 + 20 * SEC)
+
+    expect(isHeld(answered(a6), ask(answered(a6)))).toBe(false)
+    expect(isHeld(held, ask(held))).toBe(true)
+    expect(isHeld(both, ask(both, 1))).toBe(false)
+    expect(isHeld(both, ask(both, 2))).toBe(true)
+  })
+
+  test('hold the ask up also behind a command that needed no turn', () => {
+    const typed = submitted(answered(a6), '/odd', false, T0 + 20 * SEC, [])
+    const held = sessionIs(typed, 'waiting', 'permission prompt', T0 + 21 * SEC)
+
+    expect(isHeld(held, ask(held, 1))).toBe(true)
+  })
+
+  test('do not hold it up when the person has a dialog of the session open', () => {
+    for (const waitingFor of ['dialog open', 'goal proposal']) {
+      const answeredOne = sessionIs(answered(a6), 'waiting', waitingFor, T0 + 20 * SEC)
+      const atWork = sessionIs(working(), 'waiting', waitingFor, T0)
+
+      expect(isHeld(answeredOne, ask(answeredOne))).toBe(false)
+      expect(isHeld(atWork, ask(atWork))).toBe(true)
+    }
+  })
+
   test('close the ask when the last one has ended', () => {
     const board = withAgents(answered(a6), [over(a6)])
 
@@ -540,7 +580,7 @@ describe('background agents', () => {
     )
 
     expect(states(board)).toEqual(['1 background'])
-    expect(ask(board).agents).toBe(1)
+    expect(ask(board).agents).toHaveLength(1)
   })
 
   test('bring back the ask they were started for, not the newest', () => {
@@ -569,8 +609,8 @@ describe('background agents', () => {
     const second = working('second', answered(a6), T0 + MIN)
     const board = withAgents(second, [a6])
 
-    expect(ask(board, 1).agents).toBe(1)
-    expect(ask(board, 2).agents).toBe(0)
+    expect(ask(board, 1).agents).toHaveLength(1)
+    expect(ask(board, 2).agents).toHaveLength(0)
   })
 
   test('bring their ask back when their report starts a turn', () => {
@@ -647,8 +687,8 @@ describe('background agents', () => {
     const inner = { ...agent('d1', T0 + 2 * MIN), parentId: 'a6' }
     const board = agentStarted(second, inner, [a6, inner], 'go', T0 + 2 * MIN)
 
-    expect(ask(board, 1).agents).toBe(2)
-    expect(ask(board, 2).agents).toBe(0)
+    expect(ask(board, 1).agents).toHaveLength(2)
+    expect(ask(board, 2).agents).toHaveLength(0)
   })
 })
 
@@ -716,7 +756,7 @@ test('a command that needed no turn leaves no row', () => {
   expect(after(typed(EMPTY), 3 * MIN).asks).toEqual([])
   expect(states(after(typed(done), 3 * MIN))).toEqual(['1 done'])
   expect(
-    after(sessionIs(typed(EMPTY), 'idle', T0 + SEC), 3 * MIN).asks,
+    after(sessionIs(typed(EMPTY), 'idle', undefined, T0 + SEC), 3 * MIN).asks,
   ).toEqual([])
 })
 
