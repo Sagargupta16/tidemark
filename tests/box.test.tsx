@@ -412,6 +412,21 @@ describe('the prompt', () => {
     await ui.unmount()
   })
 
+  test('of a program gets no row either when another one waits', async ($, on) => {
+    engine(on)
+    await open($)
+
+    for (const text of ['report', 'another']) {
+      await $.prompt.submit({ text, wait: false, origin: { kind: 'scheduled-trigger' } } as any)
+    }
+
+    await begin($, 'report', 't1')
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+    expect(await ui.find({ type: 'Text', text: /report/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
   test('that was refused leaves no row', async ($, on) => {
     engine(on)
     await open($)
@@ -460,6 +475,37 @@ describe('the steps tool', () => {
       'Ask 1 is at its last step. Your answer ends it.',
     )
     expect(late.result).toBe('No ask is open, so nothing is shown. Carry on.')
+  })
+
+  test('names the ask in its answer when several are open', async ($, on) => {
+    engine(on)
+    await open($)
+    await ask($, 'first')
+    await begin($, 'first', 't1')
+    await $.tool.call({ tool: TOOL, steps: ['a', 'b', 'c'], minutes: 2 })
+    await ask($, 'second', 't1')
+    const second = await $.tool.call({ tool: TOOL, ask: 2, steps: ['x', 'y'] })
+    const first = await $.tool.call({ tool: TOOL, ask: 1, at: 2 })
+    const wrong = await $.tool.call({ tool: TOOL, ask: 9, at: 2 })
+
+    expect(second.result).toBe(
+      'Ask 2 is at step 1 of 2. When you begin step 2, send ask: 2, at: 2 beside that call.',
+    )
+    expect(first.result).toBe(
+      'Ask 1 is at step 2 of 3. When you begin step 3, send ask: 1, at: 3 beside that call.',
+    )
+    expect(wrong.result).toBe('There is no ask 9, so nothing moved. Open: 1, 2.')
+  })
+
+  test('says that no ask is open in a turn of a program', async ($, on) => {
+    engine(on)
+    await open($)
+    await $.prompt.submit({ text: 'report', wait: false, origin: { kind: 'scheduled-trigger' } } as any)
+    await begin($, 'report', 't1')
+    await ask($, 'second', 't1')
+    const { result } = await $.tool.call({ tool: TOOL, steps: ['a', 'b'] })
+
+    expect(result).toBe('No ask is open, so nothing is shown. Carry on.')
   })
 
   test('has no row of its own in the conversation', async ($, on) => {

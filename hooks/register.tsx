@@ -16,6 +16,7 @@ import {
   isOpen,
   isPerson,
   isRunning,
+  isUnbegun,
   meant,
   planned,
   refused,
@@ -37,6 +38,7 @@ const SAMPLES = 'samples-1'
 const TICK_MS = 5000
 const SHOWN_ASKS = 4
 const LISTED_ASKS = 10
+const KEPT_SKIPPED = 20
 /** Columns of the box in a wide terminal. */
 const WIDEST = 88
 
@@ -96,21 +98,26 @@ const noteFor = ({ number, state }: Ask) =>
 
 const answerFor = (after: Board, call: StepsCall): string => {
   const ask = meant(after, call)
+  const open = after.asks.filter(one => isOpen(one) && !isUnbegun(one))
 
   if (ask === undefined) {
-    return 'No ask is open, so nothing is shown. Carry on.'
+    return open.length === 0 || call.ask === undefined
+      ? 'No ask is open, so nothing is shown. Carry on.'
+      : `There is no ask ${call.ask}, so nothing moved. Open: ${open.map(({ number }) => number).join(', ')}.`
   }
 
   const { number, finished, steps } = ask
   const at = finished + 1
+  // Without its number the next report could move another one.
+  const name = open.length > 1 ? `ask: ${number}, ` : ''
 
   if (steps.length === 0) {
-    return `Ask ${number} has no steps yet: send steps.`
+    return `Ask ${number} has no steps yet: send ${name}steps.`
   }
 
   // Said each time, since a model that hears it once stops sending steps.
   return at < steps.length
-    ? `Ask ${number} is at step ${at} of ${steps.length}. When you begin step ${at + 1}, send at: ${at + 1} beside that call.`
+    ? `Ask ${number} is at step ${at} of ${steps.length}. When you begin step ${at + 1}, send ${name}at: ${at + 1} beside that call.`
     : `Ask ${number} is at its last step. Your answer ends it.`
 }
 
@@ -119,7 +126,8 @@ let isUsed: boolean | null = null
 let samples: Sample[] | null = null
 let timer: Timer | null = null
 let isTicking = false
-let skipped: string | null = null
+/** How the last messages began that got no row: several can wait at once. */
+let skipped: string[] = []
 
 // A script that runs Claude has nobody at the prompt, so nothing is shown. One
 // started by another Claude session carries that session's entrypoint, and
@@ -279,7 +287,7 @@ export const register: Register = on => {
     })
 
     if (!isFollowed) {
-      skipped = titleOf(e.text)
+      skipped = [...skipped, titleOf(e.text)].slice(-KEPT_SKIPPED)
 
       return next(e)
     }
@@ -311,7 +319,7 @@ export const register: Register = on => {
     }
 
     if (e.agentId === undefined) {
-      const isTyped = titleOf(e.text) !== skipped
+      const isTyped = !skipped.includes(titleOf(e.text))
       await move($, (held, now, past) =>
         started(held, e.text, e.turnId, isTyped, now, past),
       )

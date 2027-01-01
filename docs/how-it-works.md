@@ -60,7 +60,8 @@ The ranges are wide because asks are: a short question takes seconds, a refactor
 A plugin cannot see how far Claude is. It has to be told, so the wording of the tool and of the line beside each prompt decides whether the bar moves.
 
 - With a polite wording, Opus sent no steps in a run of six tool calls. Naming the moment ("beside the first one when you can tell, beside the third at the latest") changed that: in three of three asks that needed steps it sent them in time and then reported each one. It sent none for a short question. Sonnet did as well in the one ask it was tried with. Two steps done in one command arrive as one report.
-- Every answer of the tool names the next number to send. A model that hears it once stops after the plan.
+- Every answer of the tool names the next number to send, and the ask too when several are open. A model that hears it once stops after the plan.
+- A report with the number of no ask moves nothing. The answer lists the open ones, so Claude can send it again.
 - Haiku follows less well. In one run the plan came and no step after it.
 - A report travels in the same message as another tool call, so it adds no round trip. By Claude Code's own count (`/context all`) the tool takes 600 tokens of a session and the help page 130. A prompt and a report add roughly 50 each, at three characters a token.
 
@@ -71,13 +72,13 @@ Claude Code has a task list of its own, but newer models do not get it by defaul
 Each of these shaped a rule in `asks.ts` or `register.tsx`:
 
 - A prompt typed over a running turn reaches Claude inside that turn, wrapped in a note. One turn can hold two asks.
-- The Desktop app can put a note of its own in front of the words you typed, in the same message: the list of linked sessions, for example (seen on 2026-12-31). So how a message begins is judged without such notes. A message that is only a note is not an ask.
+- The Desktop app can put a note of its own in front of the words you typed, in the same message: the list of linked sessions, for example (seen on 2026-12-31). So how a message begins is judged without such notes. A message that is only a note is not an ask, unless a picture came with it.
 - A command that runs a skill begins its turn with `<command-message>`, not with the words you typed. Typed over a running turn, it is announced only when it runs, so `Next:` cannot show it before.
-- Some commands need no turn at all. A row begins with its turn, and a prompt that gets none within 10 seconds is dropped.
-- Nothing tells a plugin that you took a waiting prompt back with the Up key. A later prompt that holds all its words is the sign, or one behind it that has begun.
+- Some commands need no turn at all. A row begins with its turn. In an idle session a prompt that gets none is dropped after 2 minutes, because the hooks of other plugins can hold a turn up, or once a later ask has begun, and one still shown as `Next:` after 10 seconds.
+- Nothing tells a plugin that you took a waiting prompt back with the Up key. A later prompt that holds all its words, or begins with them when the last one was half typed, is the sign, or one behind it that has begun.
 - A script that Claude starts inherits `CLAUDE_CODE_ENTRYPOINT`. `CLAUDECODE` tells it apart from a session with somebody at the prompt.
 - The Desktop app joins a session a moment after its start. No surface yet is no proof that nobody looks.
-- A shell command left running in the background is in no list a plugin can read. Its ask reads as done and opens again when the command ends. When two asks ended with that turn, it is the one with steps still to go. The result of the call does name the command, but by the plugin reference Claude Code marks every tool result while a plugin listens to them, and an app may then leave out the diff of an edit.
+- A shell command left running in the background is in no list a plugin can read. Its ask reads as done and opens again when the command ends. When two asks ended with that turn, it is the one with steps still to go. That is a guess, and Claude knows better: when it names another ask in a report, that one opens again. The result of the call does name the command, but by the plugin reference Claude Code marks every tool result while a plugin listens to them, and an app may then leave out the diff of an edit.
 - An agent that has finished can begin again: Claude sends it a message, or a command it left running ends. It keeps its id and its start time, so only the text of the new run says which of the two it was.
 - When the file with the numbers is damaged, every call to the store is refused, also the one that would replace it. The box goes on with its starting times.
 

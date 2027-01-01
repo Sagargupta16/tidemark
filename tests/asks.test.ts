@@ -116,6 +116,15 @@ describe('what counts as an ask', () => {
     expect(sent(NOTE)).toBe(false)
     expect(sent(`${NOTE}\n<task-notification>x</task-notification>`)).toBe(false)
   })
+
+  test('a picture alone behind a note of the app does', () => {
+    expect(sent(NOTE, { hasAttachment: true })).toBe(true)
+
+    const board = started(submitted(EMPTY, NOTE, false, T0, []), NOTE, 't', true, T0, [])
+
+    expect(states(board)).toEqual(['1 working'])
+    expect(ask(board).title).toBe('An attachment')
+  })
 })
 
 describe('the title', () => {
@@ -262,6 +271,35 @@ describe('steps', () => {
     expect(sampleOf(ask(board)).guessMs).toBe(8 * MIN)
   })
 
+  test('open the ask again that they name, and leave the others alone', () => {
+    const first = completed(planned(working('first'), plan, T0, []), 'turn-1', 'answer', T0)
+    const second = planned(working('second', first), { steps: ['a', 'b', 'c'] }, T0, [])
+    const board = planned(second, { ask: 1, at: 3 }, T0, [])
+
+    expect(states(board)).toEqual(['1 working', '2 working'])
+    expect(ask(board, 1).finished).toBe(2)
+    expect(ask(board, 2).finished).toBe(0)
+    expect(states(completed(board, 'turn-2', 'answer', T0))).toEqual(['1 done', '2 done'])
+  })
+
+  test('with the number of no ask go nowhere', () => {
+    expect(planned(withPlan, { ask: 7, steps: ['a', 'b'], at: 2 }, T0, [])).toEqual(withPlan)
+  })
+
+  test('without a number move the ask that has a plan', () => {
+    const typed = submitted(withPlan, 'second', true, T0, [])
+    const board = planned(delivered(typed, 'second', T0), { at: 2 }, T0, [])
+
+    expect(ask(board, 1).finished).toBe(1)
+    expect(ask(board, 2).steps).toEqual([])
+
+    // A guess alone is for the newest one, as the tool says.
+    const guessed = planned(board, { minutes: 5 }, T0, [])
+
+    expect(ask(guessed, 1).guessMs).toBe(8 * MIN)
+    expect(ask(guessed, 2).guessMs).toBe(5 * MIN)
+  })
+
   test('with no ask open they go nowhere', () => {
     const board = completed(working(), 'turn-1', 'answer', T0)
 
@@ -375,6 +413,44 @@ describe('asks typed while another one runs', () => {
 
     expect(states(board)).toEqual(['1 working', '2 queued', '3 working'])
     expect(inLine(board)).toEqual([])
+  })
+
+  test('are not taken for a part of a longer word', () => {
+    const typed = submitted(working('first'), 'test', true, T0, [])
+    const both = submitted(typed, 'use the latest version', true, T0, [])
+    const board = delivered(both, wrapped('use the latest version'), T0)
+
+    expect(inLine(both).map(({ number }) => number)).toEqual([2, 3])
+    expect(states(board)).toEqual(['1 working', '2 queued', '3 working'])
+  })
+
+  test('are both worked on when one begins like the other', () => {
+    const typed = submitted(working('first'), 'do it', true, T0, [])
+    const both = submitted(typed, 'do items 4 and 5', true, T0, [])
+    const board = delivered(both, wrapped('do it\ndo items 4 and 5'), T0)
+
+    expect(states(board)).toEqual(['1 working', '2 working', '3 working'])
+  })
+
+  test('are one ask when the last word was only half typed', () => {
+    const typed = submitted(working('first'), 'fix the bu', true, T0, [])
+    const again = submitted(typed, 'fix the bug', true, T0, [])
+
+    expect(inLine(again).map(({ number }) => number)).toEqual([3])
+  })
+
+  test('are one ask when made longer in a script without spaces', () => {
+    const typed = submitted(working('first'), '\u4fee\u590d', true, T0, [])
+    const again = submitted(typed, '\u4fee\u590d\u9519\u8bef', true, T0, [])
+
+    expect(inLine(again).map(({ number }) => number)).toEqual([3])
+  })
+
+  test('are found when the title is cut in the middle of a word', () => {
+    const long = `${'a'.repeat(155)} longword`
+    const board = delivered(submitted(working(), long, true, T0, []), wrapped(long), T0)
+
+    expect(states(board)).toEqual(['1 working', '2 working'])
   })
 
   test('stay in line while a command runs that was typed before them', () => {
@@ -636,9 +712,57 @@ test('a command that needed no turn leaves no row', () => {
   const typed = (board: Board) => submitted(board, '/odd', false, T0 + SEC, [])
 
   // The engine may tell that the session is idle, or say nothing at all.
-  expect(after(typed(EMPTY), 20 * SEC).asks).toEqual([])
-  expect(states(after(typed(done), 20 * SEC))).toEqual(['1 done'])
+  expect(inView(after(typed(EMPTY), 20 * SEC))).toEqual([])
+  expect(after(typed(EMPTY), 3 * MIN).asks).toEqual([])
+  expect(states(after(typed(done), 3 * MIN))).toEqual(['1 done'])
   expect(
-    after(sessionIs(typed(EMPTY), 'idle', T0 + SEC), 20 * SEC).asks,
+    after(sessionIs(typed(EMPTY), 'idle', T0 + SEC), 3 * MIN).asks,
   ).toEqual([])
+})
+
+test('a command that needed no turn takes no row from another ask', () => {
+  const agents = [agent('a1', T0)]
+  const answered = completed(withAgents(working(), agents), 'turn-1', 'answer', T0)
+  const typed = submitted(answered, '/odd', false, T0, [])
+  const at = T0 + 30 * SEC
+
+  // A turn that carries on, and one that a program began.
+  expect(states(started(typed, '', 't2', true, at, []))).toEqual(['1 working', '2 working'])
+  expect(ask(started(typed, '', 't2', true, at, []), 2).turnId).toBe(null)
+  expect(ask(started(typed, 'report', 't2', false, at, []), 2).turnId).toBe(null)
+
+  // Nor the steps of that turn, nor the turn of a command sent after it.
+  const report = started(typed, 'report', 't2', false, at, [])
+  const other = submitted(typed, '/dispatch', false, at, [])
+
+  expect(ask(planned(report, { steps: ['a', 'b'] }, at, []), 2).steps).toEqual([])
+  expect(states(started(other, echo('foreman:dispatch'), 't2', true, at, []))).toEqual([
+    '1 background',
+    '3 working',
+  ])
+
+  // It is given up once a later ask has begun.
+  const later = submitted(typed, 'next', false, at, [])
+  expect(states(started(later, 'next', 't2', true, at, []))).toEqual(['1 background', '3 working'])
+})
+
+test('an ask keeps its number when its turn is slow to begin', () => {
+  for (const [typed, words] of [['fix it', 'fix it'], ['/verify', echo('verify')]] as const) {
+    const waiting = after(submitted(EMPTY, typed, false, T0, []), 40 * SEC)
+    const board = started(waiting, words, 't', true, waiting.countedAt, [])
+
+    expect(states(board)).toEqual(['1 working'])
+  }
+})
+
+test('an ask at work is kept when many others came after it', () => {
+  let board = working('long')
+
+  for (let index = 0; index < 60; index += 1) {
+    board = submitted(board, `later ${index}`, false, T0, [])
+    board = completed(started(board, `later ${index}`, `t${index}`, true, T0, []), `t${index}`, 'answer', T0)
+  }
+
+  expect(board.asks.length).toBe(50)
+  expect(ask(board, 1).state).toBe('working')
 })
