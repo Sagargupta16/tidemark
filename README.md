@@ -7,7 +7,7 @@ Shows how far each ask is, right above the prompt in Claude Code: the steps fini
   <source media="(max-width: 1011px) and (prefers-color-scheme: dark)" srcset="docs/box-dark-phone.svg">
   <source media="(max-width: 1011px)" srcset="docs/box-light-phone.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/box-dark.svg">
-  <img src="docs/box-light.svg" width="880" alt="The box above the message field while Claude adds a dark mode. It starts with the ask and '5 s, up to 15 min left'. A bar with five parts fills up step by step beside 'Step 3 of 5: Store the choice'. A second ask typed meanwhile shows as 'Next: Write the release note'. At the end both read 'Done', the first one 'in 7 min, guessed 4 to 16 min'.">
+  <img src="docs/box-light.svg" width="880" alt="The box above the message field while Claude adds a dark mode. It starts with the ask and '5 s, up to 15 min left'. A bar with five parts fills up step by step beside 'Step 3 of 5: Store the choice'. A second ask typed meanwhile shows as 'Next: Write the release note'. At the end both read 'Done', the first one 'at 14:32 in 7 min, guessed 4 to 16 min'.">
 </picture>
 </p>
 
@@ -28,7 +28,7 @@ A tidemark is the line that shows how far the water has come. The asks in the pi
   <source media="(max-width: 1011px) and (prefers-color-scheme: dark)" srcset="docs/how-it-works-dark-phone.svg">
   <source media="(max-width: 1011px)" srcset="docs/how-it-works-light-phone.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/how-it-works-dark.svg">
-  <img src="docs/how-it-works-light.svg" width="880" alt="Five moments of one ask, each with its range on a line from 0 to 20 minutes and the words in the box. You ask: Add a search page. The range is the middle 60% of the past asks that took longer, and the box says '5 s, up to 14 min left'. Claude plans 4 steps and guesses 10 min. The range is its guess, corrected by its earlier misses: '20 s, about 4 to 11 min left'. Claude begins step 3. Guess 50%, pace of the finished steps 50%: '2 min, up to 8 min left'. Claude begins step 4. Guess 25%, pace 75%: '4 min, up to 5 min left'. Claude answers: 'Done in 6 min, guessed 5 to 11 min'. A line for the real end rises from there through all the ranges to the past asks, and 6 min and the guess of 10 are kept for the next ask.">
+  <img src="docs/how-it-works-light.svg" width="880" alt="Five moments of one ask, each with its range on a line from 0 to 20 minutes and the words in the box. You ask: Add a search page. The range is the middle 60% of the past asks that took longer, and the box says '5 s, up to 14 min left'. Claude plans 4 steps and guesses 10 min. The range is its guess, corrected by its earlier misses: '20 s, about 4 to 11 min left'. Claude begins step 3. Guess 50%, pace of the finished steps 50%: '2 min, up to 8 min left'. Claude begins step 4. Guess 25%, pace 75%: '4 min, up to 5 min left'. Claude answers: 'Done at 14:31 in 6 min, guessed 5 to 11 min'. A line for the real end rises from there through all the ranges to the past asks, and 6 min and the guess of 10 are kept for the next ask.">
 </picture>
 </p>
 
@@ -60,11 +60,12 @@ In the terminal the box is drawn with characters. This one is from a real sessio
 | the bar, `Step 2 of 5: Run the tests` | One part per step, moved only when Claude reports it. A short ask has no bar. |
 | `Waiting for your permission at step 2 of 5: ...` | Claude cannot go on without you. The row turns amber and says what is open: a permission, a question (`your answer`) or a dialog. In the terminal you see that permission or question itself: it takes the place of the box until you answer. `Waiting for you` alone means that Claude Code gave no reason this version knows. |
 | `Next: ...` | What you typed meanwhile. Claude mostly takes it up inside the running answer, so two asks can be at work at once. |
-| `2 agents at work: Read the routes, Check the tests` | The agents that work for this ask and what each one does: its latest progress where Claude Code writes one, else the task it was given. |
+| `7 agents at work`, then a line for each: `Read the routes`, `haiku, 2 min` | The agents that work for this ask and what each one does: its latest progress where Claude Code writes one, else the task it was given. At the right its model and for how long it has been at it. Four get a line, then `and 3 more`. Two asks with agents share the four. A single agent gets one line for all of it, and so does each ask when three or more have agents or the terminal is too low for the list. |
+| `context 84% full` | The context of the session is nearly full. Claude Code compacts it at 100% at the latest and often sooner, because the number is from its last response. It is higher than the one in `/context`, which counts up to the whole window. Shown from 80%, while an ask is at work. |
 | `Answered, agents still at work` | The answer is there. The ask ends when its background agents do. |
-| `Done in 9 min, guessed 6 to 12 min` | The end beside the first range that was made from Claude's steps, so you can judge the guess. |
-| `Answered at step 2 of 3 after 4 min` | Claude answered before it reported the last step. The row opens again when it goes on. |
-| `Stopped at step 2 of 5 after 3 min` | You stopped it. `Error` in its place means that the turn failed. |
+| `Done at 14:32 in 9 min, guessed 6 to 12 min` | The time of day, the working time, and beside it the first range that was made from Claude's steps, so you can judge the guess. A narrow window, in the terminal one under 77 columns, leaves out the guess, and in the rows below the step. |
+| `Answered at 14:32, step 2 of 3, after 4 min` | Claude answered before it reported the last step. The row opens again when it goes on. |
+| `Stopped at 14:32, step 2 of 5, after 3 min` | You stopped it. `Error` in its place means that the turn failed. |
 | `3 earlier` | Opens the last asks of the session, up to ten. |
 
 Ask Claude "what does this row mean?" or run `/tidemark:help` when one puzzles you.

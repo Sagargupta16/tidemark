@@ -25,6 +25,17 @@ export type AskState =
   | 'stopped'
   | 'failed'
 
+/** An agent that works for an ask now. */
+export type AgentAtWork = {
+  id: string
+  /** What it is doing, in a few words; empty when nothing says so. */
+  doing: string
+  /** The id of its model; empty when the engine names none. */
+  model: string
+  /** When it began this time: one that had finished can begin again. */
+  since: number
+}
+
 export type Ask = {
   number: number
   title: string
@@ -32,6 +43,8 @@ export type Ask = {
   startedAt: number
   /** When a turn last took it up. */
   beganAt: number
+  /** When it ended; null while it is open. */
+  endedAt: number | null
   /** Working time so far, waits for the person and sleep left out. */
   spentMs: number
   /** The turn that works on it; null until one has started. */
@@ -49,8 +62,8 @@ export type Ask = {
   firstExpected: Range | null
   /** Every background agent it started, to know whose a report is. */
   agentIds: string[]
-  /** What each of them that still runs is doing, in a few words. */
-  agents: string[]
+  /** Those of them that still run. */
+  agents: AgentAtWork[]
 }
 
 export type Board = {
@@ -62,6 +75,8 @@ export type Board = {
   countedAt: number
   /** What the session waits for, in the engine's words; null while it does not. */
   waitingFor: string | null
+  /** How full the context is, 100 where it is compacted; null while unknown. */
+  contextPercent: number | null
   /** Since when nothing has been at work; null while something is. */
   idleSince: number | null
   isListOpen: boolean

@@ -74,6 +74,7 @@ const agent = (id: string, startTime: number): Agent => ({
   startTime,
   isRunning: true,
   doing: `work of ${id}`,
+  model: 'claude-haiku-5-5',
 })
 
 /** How a turn begins that a command started, as a live session showed it. */
@@ -179,8 +180,13 @@ describe('one ask', () => {
   })
 
   test('is done with the answer, stopped by Esc, failed by an error', () => {
-    const end = (reason: string) =>
-      states(completed(working(), 'turn-1', reason, T0 + SEC))
+    const ended = (reason: string) =>
+      completed(working(), 'turn-1', reason, T0 + SEC)
+    const end = (reason: string) => states(ended(reason))
+
+    for (const reason of ['answer', 'aborted', 'error']) {
+      expect(ended(reason).asks[0]?.endedAt).toBe(T0 + SEC)
+    }
 
     expect(end('answer')).toEqual(['1 done'])
     expect(end('aborted')).toEqual(['1 stopped'])
@@ -524,9 +530,34 @@ describe('background agents', () => {
     const { agents } = ask(answered(a6, over(a7), a8))
 
     expect(agents).toHaveLength(2)
-    expect(agents[0]).toBe('work of a6')
-    expect(agents[1]).toMatch(/^reading x+$/)
-    expect(agents[1]!.length).toBeLessThan(100)
+    expect(agents[0]!.doing).toBe('work of a6')
+    expect(agents[1]!.doing).toMatch(/^reading x+$/)
+    expect(agents[1]!.doing.length).toBeLessThan(100)
+  })
+
+  test('are timed from when they began, and again when they go on', () => {
+    const since = (board: Board) => ask(board).agents.map(one => one.since)
+    const first = answered(a6)
+    const later = withAgents(after(first, 10 * SEC), [a6])
+    const ended = ticked(withAgents(later, [over(a6)]), T0 + 30 * SEC, [])
+    const again = agentStarted(ended, a6, [a6], 'go on', T0 + 5 * MIN)
+
+    expect(since(first)).toEqual([a6.startTime])
+    expect(since(later)).toEqual([a6.startTime])
+    expect(ask(ended).endedAt).toBe(T0 + 30 * SEC)
+    expect(since(again)).toEqual([T0 + 5 * MIN])
+    expect(ask(again).endedAt).toBe(null)
+
+    // It goes on before a tick has seen that it was over.
+    const soon = agentStarted(later, a6, [a6], 'go on', T0 + 5 * MIN)
+    expect(since(soon)).toEqual([T0 + 5 * MIN])
+
+    // No tick ran while nothing was open, so what it read last is too old.
+    const full = { ...ended, contextPercent: 84 }
+    const reopened = agentStarted(full, a6, [a6], 'go on', T0 + 5 * MIN)
+    expect(reopened.contextPercent).toBe(null)
+    const isOpen = agentStarted({ ...later, contextPercent: 84 }, a6, [a6], 'go on', T0)
+    expect(isOpen.contextPercent).toBe(84)
   })
 
   test('hold the ask up for the person only when no other one is at work', () => {
@@ -699,22 +730,23 @@ describe('the words of a finished ask', () => {
     const board = planned(plan, { at }, T0, [])
     const { word, rest } = resultText(
       ask(completed(board, 'turn-1', reason, T0 + 40 * SEC)),
+      '14:32',
     )
 
     return word + rest
   }
 
   test('compare the time with the first guess', () => {
-    expect(resultAt(4, 'answer')).toBe('Done in 40 s, guessed 2 to 8 min')
+    expect(resultAt(4, 'answer')).toBe('Done at 14:32 in 40 s, guessed 2 to 8 min')
   })
 
   test('do not call a plan done that was left early', () => {
-    expect(resultAt(2, 'answer')).toBe('Answered at step 2 of 4 after 40 s')
+    expect(resultAt(2, 'answer')).toBe('Answered at 14:32, step 2 of 4, after 40 s')
   })
 
   test('name the step where it ended early', () => {
-    expect(resultAt(2, 'aborted')).toBe('Stopped at step 2 of 4 after 40 s')
-    expect(resultAt(2, 'error')).toBe('Error at step 2 of 4 after 40 s')
+    expect(resultAt(2, 'aborted')).toBe('Stopped at 14:32, step 2 of 4, after 40 s')
+    expect(resultAt(2, 'error')).toBe('Error at 14:32, step 2 of 4, after 40 s')
   })
 })
 

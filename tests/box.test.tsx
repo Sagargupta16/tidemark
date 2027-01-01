@@ -44,11 +44,19 @@ const engine = (
     rivals: 0,
     /** The store's file is damaged or locked. */
     isBroken: false,
+    /** What the engine says about the context; null makes the call fail. */
+    filled: { window: 1000 } as any,
+    /** Tokens at which the context is compacted; none when that is off. */
+    threshold: undefined as number | undefined,
+    /** Runs while the engine counts the context. */
+    onCount: () => {},
+    breakdowns: 0,
   }
   const clock = mock.clock(on, { now: T0 })
   const agents: {
     id: string
     label?: string
+    model?: string
     startTime: number
     status: string
     taskStatus: string
@@ -59,6 +67,21 @@ const engine = (
     ...(parent === undefined ? {} : { CLAUDECODE: parent }),
   })
   on('session.surfaces', () => ({ value: surfaces }))
+  on('session.usage', (_: any, e: any) => {
+    if (seen.filled === null) {
+      throw new Error('no usage')
+    }
+
+    if (e.breakdown === undefined) {
+      return { value: { startedAt: T0, rateLimits: [], context: seen.filled } }
+    }
+
+    seen.breakdowns += 1
+    seen.onCount()
+    const breakdown = { rawMaxTokens: 600, autoCompactThreshold: seen.threshold }
+
+    return { value: { startedAt: T0, rateLimits: [], context: { ...seen.filled, breakdown } } }
+  })
   on('store.get', (_: any, e: any) => {
     if (seen.isBroken) {
       throw new Error('store file is unreadable')
@@ -204,7 +227,111 @@ describe('the row', () => {
     await ui.unmount()
   })
 
-  test('puts the agents on a line below the step', async ($, on) => {
+  test('warns on one row when the context is nearly full', async ($, on) => {
+    const { seen, clock } = engine(on)
+    // The window has room for more, and the context is compacted before.
+    seen.filled = { window: 1000, tokens: 300 }
+    seen.threshold = 400
+    await open($)
+    await ask($, 'first')
+    await begin($, 'first', 't1')
+    const warnings = async () => {
+      const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+      const found = (await texts(ui)).match(/context \d+% full/g) ?? []
+      await ui.unmount()
+
+      return found
+    }
+
+    await clock.advance(5 * SEC)
+    expect(await warnings()).toEqual([])
+
+    seen.filled = { window: 1000, tokens: 336 }
+    await ask($, 'second', 't1')
+    await $.tool.call({ tool: TOOL, ask: 2, steps: ['Read', 'Write'] })
+    await clock.advance(10 * SEC)
+    expect(await warnings()).toEqual(['context 84% full'])
+    expect(seen.breakdowns).toBe(1)
+
+    // Compacted: no response of the new window has come yet.
+    seen.filled = { window: 1000 }
+    await clock.advance(5 * SEC)
+    expect(await warnings()).toEqual([])
+
+    // Full at the answer. What the next turn finds can be another context.
+    seen.filled = { window: 1000, tokens: 336 }
+    await clock.advance(5 * SEC)
+    expect(await warnings()).toEqual(['context 84% full'])
+    await end($, 't1')
+    await ask($, 'third')
+    await begin($, 'third', 't2')
+    expect(await warnings()).toEqual([])
+
+    // Compaction was switched off between the two: then the window counts.
+    seen.threshold = undefined
+    seen.filled = { window: 1000, tokens: 540 }
+    await clock.advance(5 * SEC)
+    expect(await warnings()).toEqual(['context 90% full'])
+
+    seen.filled = null
+    await clock.advance(5 * SEC)
+    expect(await warnings()).toEqual([])
+  })
+
+  test('says less where it would push the ask away', async ($, on) => {
+    const { seen, clock } = engine(on)
+    seen.filled = { window: 1000, tokens: 540 }
+    await open($)
+    await ask($, 'build it')
+    await begin($, 'build it', 't1')
+    await $.tool.call({ tool: TOOL, steps: ['Read', 'Write', 'Check'], at: 3, minutes: 4 })
+    await clock.advance(60 * SEC)
+    const drawnAt = async (bodyColumns: number) => {
+      const props = { ...BAND.props, bodyColumns }
+      const ui = await $.ui.mount({ ...BAND, props, surface: 'terminal' })
+      const drawn = await texts(ui)
+      await ui.unmount()
+
+      return drawn
+    }
+
+    expect(await drawnAt(100)).toContain(' left')
+    expect(await drawnAt(62)).toContain('context 90% full')
+    expect(await drawnAt(62)).not.toContain(' left')
+
+    await end($, 't1')
+    expect(await drawnAt(100)).toContain(' in 1 min, guessed')
+    expect(await drawnAt(62)).toContain(' in 1 min')
+    expect(await drawnAt(62)).not.toContain('guessed')
+
+    await begin($, 'plan it', 't2')
+    await $.tool.call({ tool: TOOL, steps: ['Read', 'Write', 'Check'] })
+    await end($, 't2')
+    expect(await drawnAt(100)).toContain(', step 1 of 3, after 0 s')
+    expect(await drawnAt(62)).toContain(', after 0 s')
+    expect(await drawnAt(62)).not.toContain('step 1 of 3')
+  })
+
+  test('sees an agent that goes on while the context is counted', async ($, on) => {
+    const { seen, clock, agents } = engine(on)
+    seen.filled = { window: 1000, tokens: 10 }
+    await open($)
+    await ask($, 'review all')
+    await begin($, 'review all', 't1')
+    agents.push({ id: 'a1', startTime: T0, status: 'running', taskStatus: 'running' })
+    await end($, 't1')
+    Object.assign(agents[0]!, { status: 'completed', taskStatus: 'completed' })
+    seen.onCount = () =>
+      Object.assign(agents[0]!, { status: 'running', taskStatus: 'running' })
+    await clock.advance(5 * SEC)
+
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    expect(seen.breakdowns).toBe(1)
+    expect(await texts(ui)).toContain('Answered, agents still at work')
+    await ui.unmount()
+  })
+
+  test('puts the agents below the step, each on a line', async ($, on) => {
     const { clock, agents } = engine(on)
     await open($)
     await ask($, 'review all')
@@ -214,6 +341,7 @@ describe('the row', () => {
       ...['Read the routes', 'Check\nthe tests'].map((label, index) => ({
         id: `a${index}`,
         label,
+        model: 'us.anthropic.claude-haiku-5-5',
         startTime: T0 + SEC,
         status: 'running',
         taskStatus: 'running',
@@ -228,9 +356,12 @@ describe('the row', () => {
       expect(
         await ui.find({
           type: 'Text',
-          text: /^2 agents at work: Read the routes, Check the tests$/,
+          text: /^2 agents at work$/,
         }),
       ).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Read the routes$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Check the tests$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^haiku, 4 s$/ })).toBeDefined()
       await ui.unmount()
     }
 
@@ -240,6 +371,69 @@ describe('the row', () => {
     expect(drawn).toContain('Waiting for your permission for an agent at step 1 of 2: Read')
     expect(drawn).toContain('2 agents at work')
     await ui.unmount()
+  })
+
+  test('shows as many agents as there is room for', async ($, on) => {
+    const { clock, agents } = engine(on)
+    await open($)
+    const work = (from: number, to: number) => {
+      for (let index = from; index <= to; index += 1) {
+        agents.push({
+          id: `a${index}`,
+          label: `Page ${index}`,
+          model: 'claude-haiku-5-5',
+          startTime: clock.now(),
+          status: 'running',
+          taskStatus: 'running',
+        })
+      }
+    }
+    const shown = async (surface: string, maxRows = 20) => {
+      const props = { ...BAND.props, maxRows }
+      const ui = await $.ui.mount({ ...BAND, props, surface } as any)
+      const drawn = await texts(ui)
+      await ui.unmount()
+
+      return drawn.match(/"(Page \d|and \d more|\d agents? at work[^"]*)"/g)
+    }
+
+    await ask($, 'first')
+    await begin($, 'first', 't1')
+    await $.tool.call({ tool: TOOL, steps: ['Read', 'Write'] })
+    work(1, 1)
+    await clock.advance(5 * SEC)
+    expect(await shown('terminal')).toEqual(['"1 agent at work: Page 1 (haiku, 5 s)"'])
+
+    work(2, 4)
+    await clock.advance(5 * SEC)
+    const four = ['"4 agents at work"', '"Page 1"', '"Page 2"', '"Page 3"', '"Page 4"']
+    expect(await shown('desktop')).toEqual(four)
+
+    work(5, 7)
+    await clock.advance(5 * SEC)
+    const seven = ['"7 agents at work"', ...four.slice(1), '"and 3 more"']
+    expect(await shown('desktop')).toEqual(seven)
+    expect(await shown('terminal', 10)).toEqual(seven)
+    expect(await shown('terminal', 9)).toEqual([...seven.slice(0, 4), '"and 4 more"'])
+    // Too short a window for a list: one line, as for one agent.
+    expect((await shown('terminal', 7))?.length).toBe(1)
+    // An app says its height in other terms, so it is not asked.
+    expect(await shown('desktop', 1)).toEqual(seven)
+
+    // A second ask with agents: both share the lines.
+    await ask($, 'second', 't1')
+    await $.tool.call({ tool: TOOL, ask: 2, steps: ['Read', 'Write'] })
+    work(8, 9)
+    await clock.advance(5 * SEC)
+    expect(await shown('desktop')).toEqual([
+      '"7 agents at work"',
+      '"Page 1"',
+      '"Page 2"',
+      '"and 5 more"',
+      '"2 agents at work"',
+      '"Page 8"',
+      '"Page 9"',
+    ])
   })
 
   test('keeps an ask open while its agents work', async ($, on) => {
@@ -347,7 +541,7 @@ describe('the row', () => {
 
     await ui.press({ key: 'list' })
     expect(await ui.find({ type: 'Text', text: /^1\. first$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Done in 0 s$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Done at \d\d:\d\d in 0 s$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /2\. second/ })).toBeUndefined()
 
     await ui.press({ key: 'list' })
