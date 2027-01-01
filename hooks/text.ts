@@ -90,15 +90,31 @@ const WAITS: Record<string, string> = {
 const waitText = (waitingFor: string): string =>
   `Waiting for ${WAITS[waitingFor] ?? 'you'}`
 
-/** The agents at work and what each one does; null while there is none. */
-export const agentsText = ({ agents }: Ask): string | null => {
-  if (agents.length === 0) {
-    return null
-  }
+/** `haiku` for `us.anthropic.claude-haiku-5-5`; empty for other names. */
+const modelName = (id: string): string =>
+  /claude-(?:[\d-]+)?([a-z]+)/.exec(id)?.[1] ?? ''
 
-  const known = agents.filter(doing => doing !== '')
+/** What each agent at work does, with its model and time: `haiku, 2 min`. */
+export const agentRows = ({ agents }: Ask, now: number) =>
+  agents
+    .filter(({ doing }) => doing !== '')
+    .map(({ doing, model, since }) => ({
+      doing,
+      facts: [modelName(model), spentText(Math.max(0, now - since))]
+        .filter(fact => fact !== '')
+        .join(', '),
+    }))
 
-  return `${count(agents.length, 'agent')} at work${known.length === 0 ? '' : `: ${known.join(', ')}`}`
+export const agentCount = ({ agents }: Ask): string =>
+  `${count(agents.length, 'agent')} at work`
+
+/** All of that on one line; null while no agent is at work. */
+export const agentsText = (ask: Ask, now: number): string | null => {
+  const known = agentRows(ask, now).map(({ doing, facts }) => `${doing} (${facts})`)
+
+  return ask.agents.length === 0
+    ? null
+    : `${agentCount(ask)}${known.length === 0 ? '' : `: ${known.join(', ')}`}`
 }
 
 /**
@@ -130,30 +146,46 @@ export const stepText = (ask: Ask, waitingFor: string | null): string | null => 
   return wait === null ? `S${step}` : `${wait} at s${step}`
 }
 
-/** How an ask ended: a word for the state and the rest of the sentence. */
-export const resultText = (ask: Ask): { word: string; rest: string } => {
+/** From here on the engine is about to make room, so the person should know. */
+const NEARLY_FULL = 80
+
+/** That the context is nearly full; null while there is room. */
+export const contextText = (percent: number | null): string | null =>
+  percent === null || percent < NEARLY_FULL ? null : `context ${percent}% full`
+
+/**
+ * How an ask ended: a word for the state and the rest of the sentence, with the
+ * time of day, such as `14:32`. A narrow box has no room for the guess
+ * and the step.
+ */
+export const resultText = (
+  ask: Ask,
+  timeOfDay: string,
+  isNarrow = false,
+): { word: string; rest: string } => {
   const total = ask.steps.length
   const at = Math.min(ask.finished + 1, total)
   const spent = spentText(ask.spentMs)
-  const place = total === 0 ? '' : ` at step ${at} of ${total}`
+  const place = total === 0 || isNarrow ? '' : `, step ${at} of ${total}`
+  const early = ` at ${timeOfDay}${place}, after ${spent}`
 
   switch (ask.state) {
     case 'done': {
       if (isShortOfPlan(ask)) {
-        return { word: 'Answered', rest: `${place} after ${spent}` }
+        return { word: 'Answered', rest: early }
       }
 
-      const guess = ask.firstExpected
+      const guess = isNarrow ? null : ask.firstExpected
 
       return {
         word: 'Done',
-        rest: ` in ${spent}${guess === null ? '' : `, guessed ${rangeText(guess)}`}`,
+        rest: ` at ${timeOfDay} in ${spent}${guess === null ? '' : `, guessed ${rangeText(guess)}`}`,
       }
     }
     case 'stopped':
-      return { word: 'Stopped', rest: `${place} after ${spent}` }
+      return { word: 'Stopped', rest: early }
     case 'failed':
-      return { word: 'Error', rest: `${place} after ${spent}` }
+      return { word: 'Error', rest: early }
     default:
       return { word: 'At work', rest: ` for ${spent}` }
   }

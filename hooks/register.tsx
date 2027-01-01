@@ -32,16 +32,29 @@ import {
 import type { Agent, StepsCall } from './asks'
 import { lengthsOf, partsOf, pictureOf, sizeIn } from './bar'
 import { samplesIn, withSamples } from './samples'
-import { agentsText, resultText, stepText, timeText } from './text'
+import {
+  agentCount,
+  agentRows,
+  agentsText,
+  contextText,
+  resultText,
+  spentText,
+  stepText,
+  timeText,
+} from './text'
 
 const TOOL = 'mcp__tidemark__steps'
 const SAMPLES = 'samples-1'
 const TICK_MS = 5000
 const SHOWN_ASKS = 4
+/** Lines for agents, shared by the asks that have several at work. */
+const SHOWN_AGENTS = 4
 const LISTED_ASKS = 10
 const KEPT_SKIPPED = 20
 /** Columns of the box in a wide terminal. */
 const WIDEST = 88
+/** Below this a row says less, or its right end would push the title away. */
+const NARROW = 72
 
 /** A word without a color of its own is drawn as plain text. */
 const WORD_COLORS: Record<string, string> = {
@@ -53,7 +66,7 @@ const WORD_COLORS: Record<string, string> = {
 // Change the tag when the board's fields change: it declines a board that an
 // earlier version left in a running session.
 const board = atom({ plugin: 'tidemark', key: 'board' } as const, EMPTY, {
-  shape: 'board-2',
+  shape: 'board-3',
 })
 
 const DESCRIPTION = `Shows the person how far the ask you are working on is, in a small box by the prompt. Without steps they see only a clock. Use it for every ask that needs more than two tool calls: beside the first one when you can tell, beside the third at the latest. Skip it for a short answer.
@@ -127,6 +140,8 @@ let isUsed: boolean | null = null
 let samples: Sample[] | null = null
 let timer: Timer | null = null
 let isTicking = false
+/** Tokens at which the context is compacted, and the model's window. */
+let limit: { tokens: number; window: number } | null = null
 /** How the last messages began that got no row: several can wait at once. */
 let skipped: string[] = []
 
@@ -188,16 +203,56 @@ const record = async ($: EngineInterface, asks: readonly Ask[]) => {
 const agentsOf = async ($: EngineInterface): Promise<Agent[]> => {
   const agents = await $.agent.list()
 
-  return agents.map(({ id, parentId, startTime, label, status, taskStatus }) => ({
+  return agents.map(({ id, parentId, startTime, label, model, status, taskStatus }) => ({
     id,
     parentId,
     startTime,
     doing: label ?? '',
+    model: model ?? '',
     // One that has reported is over, also while a server it started runs on.
     isRunning:
       ['pending', 'running', 'waiting'].includes(status) &&
       taskStatus !== 'completed',
   }))
+}
+
+// Of the tokens at which the engine compacts, well before the window is full:
+// at 67,000 of 100,000. With that switched off, of the window. The summary that
+// names them is counted locally, and only again for another window or after a
+// turn.
+const contextPercent = async ($: EngineInterface): Promise<number | null> => {
+  try {
+    const { context } = await $.session.usage()
+
+    if (context.tokens === undefined) {
+      return null
+    }
+
+    if (limit?.window !== context.window) {
+      const { breakdown } = (await $.session.usage({ breakdown: 'summary' }))
+        .context
+      limit = {
+        tokens:
+          breakdown?.autoCompactThreshold ??
+          breakdown?.rawMaxTokens ??
+          context.window,
+        window: context.window,
+      }
+    }
+
+    return Math.min(100, Math.round((context.tokens / limit.tokens) * 100))
+  } catch {
+    return null
+  }
+}
+
+/** `14:32`, by the clock of this computer. */
+const timeOfDay = (ms: number): string => {
+  const date = new Date(ms)
+
+  return [date.getHours(), date.getMinutes()]
+    .map(part => String(part).padStart(2, '0'))
+    .join(':')
 }
 
 const move = async (
@@ -238,10 +293,13 @@ const tick = async ($: EngineInterface) => {
   isTicking = true
 
   try {
+    const percent = await contextPercent($)
+    // Read last: an agent can go on while the context is counted.
     const agents = await agentsOf($)
-    await move($, (held, now, past) =>
-      ticked(withAgents(held, agents), now, past),
-    )
+    await move($, (held, now, past) => ({
+      ...ticked(withAgents(held, agents), now, past),
+      contextPercent: percent,
+    }))
   } finally {
     isTicking = false
   }
@@ -358,6 +416,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && (await isOn($))) {
+      // The person can set another compaction window between two turns.
+      limit = null
       const agents = await agentsOf($)
       await move($, (held, now) =>
         completed(withAgents(held, agents), e.turnId, e.reason, now),
@@ -490,10 +550,43 @@ export const register: Register = on => {
       )
     }
 
+    const full = contextText(held.contextPercent)
+    const isNarrow = width < NARROW
+
+    const listed = Math.max(
+      1,
+      rows.filter(
+        ask => isRunning(ask) && agentRows(ask, held.countedAt).length > 1,
+      ).length,
+    )
+    // A terminal scrolls what is higher than this. The rest of the box: its
+    // frame, a line each for the ask, its step and the number of its agents.
+    const spare =
+      e.surface === 'terminal'
+        ? e.props.maxRows -
+          rows.reduce(
+            (sum, ask) =>
+              sum +
+              1 +
+              (stepText(ask, isHeld(held, ask) ? waitingFor : null) === null ? 0 : 1) +
+              (ask.agents.length === 0 ? 0 : 1),
+            2 + (queued.length > 0 ? 1 : 0) + (isListOpen ? earlier.length : 0),
+          )
+        : Infinity
+    /** How many of so many agents get a line; the rest is one line more. */
+    const linesFor = (many: number) => {
+      const fair = Math.floor(SHOWN_AGENTS / listed)
+      const space = Math.floor(spare / listed)
+
+      return many <= Math.min(fair, space) ? many : Math.min(fair, space - 1)
+    }
+
     const atWork = (ask: Ask, end: JSX.Element | false) => {
       const isStopped = isHeld(held, ask)
       const step = stepText(ask, isStopped ? waitingFor : null)
-      const agents = agentsText(ask)
+      const agents = agentsText(ask, held.countedAt)
+      // It is about the session, so one row says it.
+      const isFull = full !== null && ask === rows[0]
       const title = (
         <Text weight="semibold" wrap="truncate-end">
           {ask.title}
@@ -501,12 +594,17 @@ export const register: Register = on => {
       )
       const time = (
         <Text dimColor tabular size="footnote">
-          {timeText(ask)}
+          {isFull && isNarrow ? spentText(ask.spentMs) : timeText(ask)}
+        </Text>
+      )
+      const warning = isFull && (
+        <Text color="warning" tabular size="footnote">
+          {full}
         </Text>
       )
 
       if (step === null && agents === null) {
-        return line(title, time, end)
+        return line(title, warning, time, end)
       }
 
       const words = (text: string | null, isWarning: boolean) => (
@@ -518,30 +616,54 @@ export const register: Register = on => {
           {text}
         </Text>
       )
-      // The agents get a line of their own: beside a step they would be cut.
+      const stepLine = (text: string | null, right: JSX.Element | false = false) =>
+        line(
+          <Box alignItems="center" gap="md">
+            {ask.steps.length > 0 && (
+              <Box flexShrink={0}>{barOf(ask, isStopped)}</Box>
+            )}
+            <Box flexShrink={1} minWidth={0}>
+              {words(text, isStopped)}
+            </Box>
+          </Box>,
+          right,
+        )
+      const all = agentRows(ask, held.countedAt)
+      const shown = all.slice(0, Math.max(0, linesFor(all.length)))
+
+      if (shown.length > 1) {
+        return (
+          <Box flexDirection="column" gap="xs">
+            {line(title, warning, time)}
+            {step !== null && stepLine(step)}
+            {line(words(agentCount(ask), false), end)}
+            {shown.map(({ doing, facts }) =>
+              line(words(doing, false), words(facts, false)),
+            )}
+            {all.length > shown.length &&
+              words(`and ${all.length - shown.length} more`, false)}
+          </Box>
+        )
+      }
+
+      // One line for the agents: beside a step they would be cut.
       const hasAgentLine = step !== null && agents !== null
 
       return (
         <Box flexDirection="column" gap="xs">
-          {line(title, time)}
-          {line(
-            <Box alignItems="center" gap="md">
-              {ask.steps.length > 0 && (
-                <Box flexShrink={0}>{barOf(ask, isStopped)}</Box>
-              )}
-              <Box flexShrink={1} minWidth={0}>
-                {words(step ?? agents, isStopped)}
-              </Box>
-            </Box>,
-            !hasAgentLine && end,
-          )}
+          {line(title, warning, time)}
+          {stepLine(step ?? agents, !hasAgentLine && end)}
           {hasAgentLine && line(words(agents, false), end)}
         </Box>
       )
     }
 
     const ended = (ask: Ask, end: JSX.Element | false, isListed = false) => {
-      const { word, rest } = resultText(ask)
+      const { word, rest } = resultText(
+        ask,
+        timeOfDay(ask.endedAt ?? held.countedAt),
+        isNarrow,
+      )
 
       return line(
         <Text dimColor={isListed} wrap="truncate-end">

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0] - 2027-01-01
+
+- Added: each agent at work is shown with its model and how long it has been at it, such as `haiku, 2 min`.
+- Changed: several agents have a line each, four at most and then `and 3 more`, where one line held them all and cut the third. Two asks with agents share the four lines. The one line stays for a single agent, for three or more asks with agents, and in a terminal too low for the list.
+- Added: an ask that has ended says at what time of day: `Done at 14:32 in 9 min, guessed 6 to 12 min`, `Answered at 14:32, step 2 of 3, after 4 min`. A narrow window, in the terminal one under 77 columns, leaves out the guess and the step, so the ask itself stays readable.
+- Added: a row warns when the context is nearly full, from 80%: `context 84% full`. Claude Code compacts it at 100% at the latest, which is before the window that `/context` counts up to is full. In a narrow window the warning takes the place of the time left.
+- An open session that loads this version starts with an empty box, and its asks count from 1 again.
+
 ## [0.2.0] - 2027-01-01
 
 - Added: a row says what it waits for, such as `Waiting for your permission` or `Waiting for your answer`, in place of `Waiting for you`. In the terminal the open permission or question covers the box, so there you will rarely see it. An ask that has answered says so too when it is the agents it left at work that need you.

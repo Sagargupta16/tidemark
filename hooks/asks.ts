@@ -10,6 +10,7 @@ export const EMPTY: Board = {
   turnId: null,
   countedAt: 0,
   waitingFor: null,
+  contextPercent: null,
   idleSince: 0,
   isListOpen: false,
 }
@@ -286,6 +287,7 @@ const added = (
     state,
     startedAt: now,
     beganAt: now,
+    endedAt: null,
     spentMs: 0,
     turnId,
     steps: [],
@@ -332,6 +334,7 @@ const takenUp = (ask: Ask, turnId: string | null, now: number): Ask => ({
   state: 'working',
   turnId,
   beganAt: now,
+  endedAt: null,
   // A queued ask begins now, not when it was typed.
   startedAt: ask.state === 'queued' ? now : ask.startedAt,
 })
@@ -389,7 +392,13 @@ export const started = (
   now: number,
   samples: readonly Sample[],
 ): Board => {
-  const board = { ...counted(before, now), turnId, idleSince: null }
+  const board = {
+    ...counted(before, now),
+    turnId,
+    idleSince: null,
+    // The context can have been compacted since: the next tick reads it.
+    contextPercent: null,
+  }
   const takeUp = (asks: readonly Ask[]) =>
     change(
       board,
@@ -557,6 +566,8 @@ export type Agent = {
   isRunning: boolean
   /** Its latest progress in a few words, or what it was called for. */
   doing: string
+  /** The id of its model. */
+  model: string
   /** The agent that started it; none when the main conversation did. */
   parentId?: string | undefined
 }
@@ -583,6 +594,12 @@ export const withAgents = (board: Board, agents: readonly Agent[]): Board => {
   }
 
   const isOf = (ask: Ask, id: string) => owners.get(id) === ask.number
+  const known = new Set(board.asks.flatMap(({ agentIds }) => agentIds))
+  const atWork = board.asks.flatMap(ask => ask.agents)
+  // Its start time stays that of its first run, so a later run begins now.
+  const sinceOf = ({ id, startTime }: Agent) =>
+    atWork.find(one => one.id === id)?.since ??
+    (known.has(id) ? board.countedAt : startTime)
 
   return {
     ...board,
@@ -591,7 +608,12 @@ export const withAgents = (board: Board, agents: readonly Agent[]): Board => {
       agentIds: [...owners.keys()].filter(id => isOf(ask, id)),
       agents: agents
         .filter(({ id, isRunning }) => isRunning && isOf(ask, id))
-        .map(({ doing }) => flat(doing).slice(0, DOING_LENGTH)),
+        .map(agent => ({
+          id: agent.id,
+          doing: flat(agent.doing).slice(0, DOING_LENGTH),
+          model: agent.model,
+          since: sinceOf(agent),
+        })),
     })),
   }
 }
@@ -609,7 +631,11 @@ export const agentStarted = (
   text: string,
   now: number,
 ): Board => {
-  const board = counted(before, now)
+  const board = {
+    ...counted(before, now),
+    // With no ask open there was no tick, so what the last one read is old.
+    contextPercent: before.asks.some(isOpen) ? before.contextPercent : null,
+  }
   const isCalled =
     parentId === undefined && !text.includes('<task-notification')
   const caller = isCalled
@@ -626,6 +652,8 @@ export const agentStarted = (
         ...ask.agentIds.filter(one => one !== id),
         ...(isOwner(ask) ? [id] : []),
       ],
+      // Still listed when it goes on before a tick: this run is a new one.
+      agents: ask.agents.filter(one => one.id !== id),
     }),
   )
 
@@ -633,7 +661,7 @@ export const agentStarted = (
     withAgents(given, agents),
     ask =>
       ask.state === 'done' && ask.agents.length > 0 && ask.agentIds.includes(id),
-    ask => ({ ...ask, state: 'background' }),
+    ask => ({ ...ask, state: 'background', endedAt: null }),
   )
 }
 
@@ -656,7 +684,11 @@ export const completed = (
     ...change(
       counted(before, now),
       ask => ask.state === 'working' && ask.turnId === turnId,
-      ask => ({ ...ask, state: endState(ask) }),
+      ask => {
+        const state = endState(ask)
+
+        return { ...ask, state, endedAt: state === 'background' ? null : now }
+      },
     ),
     turnId: null,
     idleSince: now,
@@ -706,7 +738,7 @@ export const ticked = (
       .filter(ask => !isLost(ask))
       .map(ask => {
         if (isOver(ask)) {
-          return { ...ask, state: 'done' as const }
+          return { ...ask, state: 'done' as const, endedAt: now }
         }
 
         return isRunning(ask) && isStale(ask.expectedAt, ask.spentMs)

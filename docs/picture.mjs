@@ -59,6 +59,10 @@ const EVENTS = {
   425: (board, now) => completed(board, 'a', 'answer', now),
 }
 
+/** The time of day an ask ended, on a made-up clock that starts at 14:25. */
+const clockOf = ({ endedAt }) =>
+  `14:${25 + Math.floor((endedAt ?? 0) / 60_000)}`
+
 /** The seconds that are shown, each with its time in the loop. */
 const SCENES = [
   { second: 5, from: 1.5 },
@@ -255,7 +259,7 @@ const draw = (theme, layout) => {
       return escaped(timeText(ask))
     }
 
-    const { word, rest } = resultText(ask)
+    const { word, rest } = resultText(ask, clockOf(ask), layout === 'phone')
 
     return `<tspan class="done">${word}</tspan>${escaped(rest)}`
   }
@@ -427,7 +431,7 @@ for (const { asks, next, from } of scenes) {
     asks.map(ask =>
       ask.state === 'working'
         ? [ask.title, timeText(ask), stepText(ask, null)]
-        : [ask.title, Object.values(resultText(ask)).join('')],
+        : [ask.title, Object.values(resultText(ask, clockOf(ask))).join('')],
     ),
     next,
   )
@@ -534,7 +538,7 @@ const told = [
   ...ROWS.map(([what, source], index) => {
     const ask = moments[index]
     const words =
-      ask.state === 'done' ? Object.values(resultText(ask)).join('') : timeText(ask)
+      ask.state === 'done' ? Object.values(resultText(ask, clockOf(ask))).join('') : timeText(ask)
 
     return `${what} (${source}). The box: ${words}.`
   }),
@@ -546,7 +550,7 @@ const RANGE_LAYOUTS = {
     width: 880,
     text: 38,
     chart: { x: 326, width: 230, mid: 31 },
-    box: { x: 592, y: 8, width: 252, height: 46 },
+    box: { x: 588, y: 8, width: 264, height: 46 },
     head: 54,
     row: 62,
     foot: 44,
@@ -661,7 +665,7 @@ const drawRange = (theme, layout) => {
     const left = box.x + 12
     const step = stepText(ask, null)
     const isDone = ask.state === 'done'
-    const { word, rest } = resultText(ask)
+    const { word, rest } = resultText(ask, clockOf(ask))
     const time = isDone
       ? `<tspan class="done">${word}</tspan>${escaped(rest)}`
       : escaped(timeText(ask))

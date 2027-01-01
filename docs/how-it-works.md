@@ -29,7 +29,9 @@ An agent works for the ask that called it last. When a message wakes one that ha
 
 Every 5 seconds the clock moves on. It counts working time: it stands still while a question or a permission waits for you, and a gap of more than a minute counts as sleep.
 
-Subagents do not get the tool. Their work is part of a step of the main conversation. The line below the step names them, with the words of Claude Code's own list of agents, read every 5 seconds: the latest progress summary, or the task it was given where there is none.
+Subagents do not get the tool. Their work is part of a step of the main conversation. The lines below the step name them, with the words of Claude Code's own list of agents, read every 5 seconds: the latest progress summary, or the task it was given where there is none. An agent that goes on after it had finished counts from then, not from its first start.
+
+Every 5 seconds the plugin also asks how many tokens the context holds. The percentage is of the size at which Claude Code compacts: it makes room at 100% at the latest, and often sooner, because the tokens are those of the last response and what came after it is not in them. `/context` counts up to the whole window, so its percentage is lower. With automatic compaction switched off the plugin counts up to the window too. The size is read again after each turn, and a new turn shows no warning until the first reading, up to 5 seconds later. It comes from Claude Code's own local count, so no request is sent.
 
 ## The time left
 
@@ -86,7 +88,7 @@ Each of these shaped a rule in `asks.ts` or `register.tsx`:
 
 ## Where it was looked at
 
-- **Terminal**: real sessions in a pseudo terminal, with short and long asks, agents, commands, prompts typed over a turn, Esc, an open question, 62 to 120 columns, two sessions at once, and a new setup that holds nothing but this plugin. On 2027-01-01 the line with the agents, before and after the answer. An open permission covers the box there, so the words for what it waits for were seen in unit tests only.
+- **Terminal**: real sessions in a pseudo terminal, with short and long asks, agents, commands, prompts typed over a turn, Esc, an open question, 62 to 120 columns, two sessions at once, and a new setup that holds nothing but this plugin. On 2027-01-01 the line with the agents, before and after the answer, with the model and the time of each, the time of day at the end, and the warning about the context in a session made to compact early: `context 87% full` while Claude Code began to compact. Six agents showed as four lines and `and 2 more`, and the list got shorter as they ended. An open permission covers the box there, so the words for what it waits for were seen in unit tests only.
 - **Desktop app**: in the window of a real chat, and its band on a local page in dark, light and narrow.
 - **VS Code**: unit tests only.
 - **macOS and Linux**: nobody has looked at the box there. CI runs the tests on both.
