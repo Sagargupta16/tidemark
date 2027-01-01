@@ -20,8 +20,10 @@ const TITLE_LENGTH = 160
 const NO_WORDS = 'An attachment'
 /** A longer silence between two counts means the PC slept. */
 const LONGEST_GAP_MS = 60_000
-/** Time a prompt gets to start its turn before it is given up. */
+/** Time a waiting prompt gets in an idle session before it is given up. */
 const IDLE_GRACE_MS = 10_000
+/** The same for one that was sent: other hooks can hold its turn up. */
+const START_GRACE_MS = 120_000
 
 /** Origins of a prompt a person sent, from this app or through another one. */
 const PERSON = new Set([
@@ -103,8 +105,9 @@ export const isPerson = (origin: string) => PERSON.has(origin)
 export const isAsk = (sent: Submission) =>
   !sent.isMeta &&
   isPerson(sent.origin) &&
-  (sent.text.trim() !== '' || sent.hasAttachment) &&
-  !isMachineText(sent.text) &&
+  (withoutNotes(sent.text) === ''
+    ? sent.hasAttachment
+    : !isMachineText(sent.text)) &&
   !(sent.command !== null && HOUSEKEEPING.has(sent.command))
 
 /** On one line. The engine draws no text that holds a control character. */
@@ -121,7 +124,7 @@ const withPaste = (text: string): string => flat(text.replace(/<[^>]*>/g, ' '))
 
 /** The person's own words, or the paste when there is nothing else. */
 const ownWords = (text: string): string =>
-  oneLine(withoutNotes(text)) || withPaste(opening(text))
+  oneLine(withoutNotes(text)) || withPaste(withoutNotes(text))
 
 export const titleOf = (text: string): string =>
   ownWords(text).slice(0, TITLE_LENGTH) || NO_WORDS
@@ -130,6 +133,10 @@ export const isRunning = ({ state }: Ask) =>
   state === 'working' || state === 'background'
 
 export const isOpen = (ask: Ask) => isRunning(ask) || ask.state === 'queued'
+
+/** Sent, and no turn has begun for it: a command may never need one. */
+export const isUnbegun = ({ state, turnId }: Ask) =>
+  state === 'working' && turnId === null
 
 /** Its last step has not begun: an answer now is not the end of the plan. */
 export const isShortOfPlan = ({ finished, steps }: Ask) =>
@@ -156,9 +163,33 @@ const latest = (board: Board, isMeant: (ask: Ask) => boolean) =>
 
 const isCommand = ({ title }: Ask) => title.startsWith('/')
 
+/** Letters of the scripts that put a space between two words, and digits. */
+const LETTER = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}_]/u
+
+/** Whether a text holds a title as whole words: `test` is not in `latest`. */
+const holds = (text: string, title: string): boolean => {
+  const isInWord = (at: number) =>
+    LETTER.test(text[at - 1] ?? '') && LETTER.test(text[at] ?? '')
+  // A long title was cut, so it can end inside a word.
+  const isCut = title.length === TITLE_LENGTH
+
+  for (let at = text.indexOf(title); at !== -1; at = text.indexOf(title, at + 1)) {
+    if (!isInWord(at) && (isCut || !isInWord(at + title.length))) {
+      return true
+    }
+  }
+
+  return false
+}
+
 /** A later ask holds all its words: the person took it back to change it. */
 const isTakenBack = ({ number, title }: Ask, asks: readonly Ask[]) =>
-  asks.some(one => one.number > number && one.title.includes(title))
+  asks.some(one => one.number > number && holds(one.title, title))
+
+/** A later ask begins with its words, the last one perhaps half typed. */
+const isHalfTyped = ({ number, title }: Ask, asks: readonly Ask[]) =>
+  title.includes(' ') &&
+  asks.some(one => one.number > number && one.title.startsWith(title))
 
 /**
  * The asks that wait in line. It moves in order, so one still waiting behind an
@@ -170,7 +201,10 @@ export const inLine = ({ asks }: Board): Ask[] => {
   const begun = asks.findLast(ask => ask.turnId !== null && !isCommand(ask))
 
   return waiting.filter(
-    ask => !isTakenBack(ask, waiting) && ask.number > (begun?.number ?? 0),
+    ask =>
+      !isTakenBack(ask, waiting) &&
+      !isHalfTyped(ask, waiting) &&
+      ask.number > (begun?.number ?? 0),
   )
 }
 
@@ -214,6 +248,15 @@ const expecting = (ask: Ask, samples: readonly Sample[]): Ask => ({
   expectedAt: ask.spentMs,
 })
 
+/** The newest asks. One that is still open is never left out. */
+const kept = (asks: readonly Ask[]): Ask[] => {
+  const surplus = asks
+    .filter(ask => !isOpen(ask))
+    .slice(0, Math.max(0, asks.length - KEPT_ASKS))
+
+  return asks.filter(ask => !surplus.includes(ask))
+}
+
 const added = (
   board: Board,
   title: string,
@@ -244,7 +287,7 @@ const added = (
 
   return {
     ...board,
-    asks: [...board.asks, expecting(ask, samples)].slice(-KEPT_ASKS),
+    asks: kept([...board.asks, expecting(ask, samples)]),
     nextNumber: board.nextNumber + 1,
     // Its turn gets time to begin, counted from now.
     idleSince: board.idleSince === null ? null : now,
@@ -280,33 +323,44 @@ const takenUp = (ask: Ask, turnId: string | null, now: number): Ask => ({
 
 /** The asks whose words are in a text. */
 const inside = (asks: readonly Ask[], text: string): Ask[] => {
-  const named = asks.filter(({ title }) => text.includes(title))
+  const named = asks.filter(({ title }) => holds(text, title))
 
   return named.filter(ask => !isTakenBack(ask, named))
 }
 
 /** The asks still waiting for a turn that one with these first words is for. */
-const sentAs = (waiting: readonly Ask[], text: string): Ask[] => {
+const sentAs = (
+  waiting: readonly Ask[],
+  text: string,
+  isTyped: boolean,
+): Ask[] => {
   const [, command] = COMMAND.exec(opening(text)) ?? []
 
   if (command !== undefined) {
     const typed = waiting.filter(isCommand)
     const own =
-      typed.find(({ title }) => title.split(' ')[0] === command) ?? typed[0]
+      typed.find(({ title }) => title.split(' ')[0] === command) ??
+      typed.findLast(isUnbegun) ??
+      typed[0]
 
     return own === undefined ? [] : [own]
   }
 
-  if (isMachineText(text)) {
-    return []
-  }
-
   const title = titleOf(text)
   const same = waiting.findLast(ask => ask.title === title)
+
+  // A picture alone can come with a note in front, which reads like a program.
+  if (isMachineText(text)) {
+    return same !== undefined && title === NO_WORDS ? [same] : []
+  }
+
   const line = waiting.filter(({ state }) => state === 'queued')
   const named = inside(line, ownWords(text))
   // A turn can start with other words than the ones typed.
-  const sent = waiting.findLast(ask => ask.state === 'working')
+  const sent =
+    isTyped && !CARRIES_ON.test(opening(text))
+      ? waiting.findLast(isUnbegun)
+      : undefined
 
   return same ? [same] : named.length > 0 ? named : sent ? [sent] : []
 }
@@ -329,10 +383,17 @@ export const started = (
     )
 
   const waiting = board.asks.filter(ask => ask.turnId === null)
-  const own = sentAs(waiting, text)
+  const own = sentAs(waiting, text, isTyped)
 
   if (own.length > 0) {
-    return takeUp(own)
+    const first = Math.min(...own.map(({ number }) => number))
+    const next = takeUp(own)
+
+    // Prompts begin in order: one sent before these needed no turn.
+    return {
+      ...next,
+      asks: next.asks.filter(ask => !isUnbegun(ask) || ask.number > first),
+    }
   }
 
   if (CARRIES_ON.test(opening(text))) {
@@ -398,11 +459,31 @@ const stepNames = (value: unknown): string[] | null => {
   return names.length === 0 ? null : names
 }
 
-/** The ask a steps call is about: the one it names, else that of the turn. */
-export const meant = (board: Board, call: StepsCall): Ask | undefined =>
-  newest(board, ask => isOpen(ask) && ask.number === call.ask) ??
-  newest(board, ({ state, turnId }) => state === 'working' && turnId === board.turnId) ??
-  newest(board, isRunning)
+/**
+ * The ask a steps call is about. One that it names is that one or none: an ask
+ * that had answered is open again when a turn goes on with it, as after news of
+ * a command left running. Without a number it is the newest ask of the turn,
+ * for a step alone the newest that has a plan.
+ */
+export const meant = (board: Board, call: StepsCall): Ask | undefined => {
+  if (isNumber(call.ask)) {
+    return newest(
+      board,
+      ask =>
+        ask.number === call.ask && (isOpen(ask) || board.turnId !== null),
+    )
+  }
+
+  const isOfTurn = ({ state, turnId }: Ask) =>
+    state === 'working' && turnId === board.turnId
+  const isStepAlone = isNumber(call.at) && stepNames(call.steps) === null
+
+  return (
+    newest(board, ask => isStepAlone && isOfTurn(ask) && ask.steps.length > 0) ??
+    newest(board, isOfTurn) ??
+    newest(board, ask => isRunning(ask) && !isUnbegun(ask))
+  )
+}
 
 /** Claude sent a step list, a finished step or a new guess. */
 export const planned = (
@@ -422,8 +503,7 @@ export const planned = (
     board,
     ask => ask.number === target.number,
     named => {
-      const ask =
-        named.state === 'queued' ? takenUp(named, board.turnId, now) : named
+      const ask = isRunning(named) ? named : takenUp(named, board.turnId, now)
       const steps = stepNames(call.steps) ?? ask.steps
       const finished = Math.min(
         steps.length,
@@ -591,10 +671,14 @@ export const ticked = (
   const board = counted(before, now)
   const isLongIdle =
     board.idleSince !== null && now - board.idleSince > IDLE_GRACE_MS
-  const isLost = ({ turnId }: Ask) => isLongIdle && turnId === null
+  const isLost = ({ state, turnId }: Ask) =>
+    isLongIdle &&
+    turnId === null &&
+    (state === 'queued' || now - (board.idleSince ?? now) > START_GRACE_MS)
   const isOver = (ask: Ask) =>
     ask.agents === 0 &&
-    (ask.state === 'background' || (isLongIdle && isOpen(ask)))
+    (ask.state === 'background' ||
+      (isLongIdle && isOpen(ask) && ask.turnId !== null))
 
   return {
     ...board,

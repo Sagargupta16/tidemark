@@ -26,7 +26,7 @@ Read the section "Read a row" in `${CLAUDE_PLUGIN_ROOT}/README.md` and answer in
 Check in this order and stop at the first that fits:
 
 1. There is none by design in `claude -p` and the SDK, in the view of a subagent, before the first ask, and for commands that look after the session, such as `/compact` or `/model`. With Remote Control it stays in the terminal on the computer.
-2. The session is older than the install or the last switch: `/reload-plugins`, or a new session.
+2. The session was open before the install or the last switch and has not loaded it: `/reload-plugins`, or a new session.
 3. `claude --version` is older than 2.1.337.
 4. `claude plugin list` shows the plugin as disabled, or with an error. Quote the error.
 5. Hooks are off: `disableAllHooks` in the settings, `--safe-mode`, or a rule of the user's organization.

@@ -62,7 +62,7 @@ In the terminal the box is drawn with characters. This one is from a real sessio
 | `Next: ...` | What you typed meanwhile. Claude mostly takes it up inside the running answer, so two asks can be at work at once. |
 | `2 agents still at work` | The answer is there, its background agents are not finished. |
 | `Done in 9 min, guessed 6 to 12 min` | The end beside the first range that was made from Claude's steps, so you can judge the guess. |
-| `Answered at step 2 of 3 after 4 min` | Claude answered before it reported the last step. |
+| `Answered at step 2 of 3 after 4 min` | Claude answered before it reported the last step. The row opens again when it goes on. |
 | `Stopped at step 2 of 5 after 3 min` | You stopped it. `Error` in its place means that the turn failed. |
 | `3 earlier` | Opens the last asks of the session, up to ten. |
 
@@ -79,7 +79,7 @@ It needs Claude Code 2.1.337 or later and nothing else.
 claude plugin install tidemark --marketplace Sagargupta16/tidemark
 ```
 
-A session that is already open has the box after `/reload-plugins`.
+A session that is already open loads it by itself. If the box does not come with your next ask, run `/reload-plugins`: Claude Code before 2.1.339 may need it.
 
 </details>
 
@@ -89,8 +89,9 @@ A session that is already open has the box after `/reload-plugins`.
 ```text
 /plugin marketplace add Sagargupta16/tidemark
 /plugin install tidemark@tidemark
-/reload-plugins
 ```
+
+Claude Code 2.1.337 and 2.1.338 need `/reload-plugins` after it.
 
 </details>
 
